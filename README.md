@@ -1,26 +1,28 @@
 # Wet Sign
 
-Версия для iPhone и iPad находится в [iOS](iOS/README.md).
+For the iPhone and iPad version, see [Wet Sign for iOS](iOS/README.md).
 
-Wet Sign подписывает IPA на Mac вашим сертификатом. Движок [zsign](https://github.com/zhlynn/zsign) встроен в `Wet Sign.app` вместе с зависимостями. Для запуска достаточно macOS 13 или новее.
+Wet Sign signs IPA files on your Mac using your certificate. `Wet Sign.app` includes the [zsign](https://github.com/zhlynn/zsign) engine and its dependencies. The app requires macOS 13 or later.
 
-1. Перетащите IPA в окно или выберите файл через диалог.
-2. Выберите `.p12` или `.pfx` с закрытым ключом и `.mobileprovision` для этого сертификата и Bundle ID приложения.
-3. Wet Sign подставит текущий **Bundle ID** из IPA. Если оставить поле пустым, Wet Sign возьмёт исходный идентификатор. Нажмите **Settings** в главном окне, чтобы задать **Bundle ID Prefix**. Wet Sign добавит его перед подписью, если идентификатор ещё не начинается с этого префикса. Профиль должен покрывать итоговый Bundle ID.
-4. Введите пароль, если он задан, нажмите **Sign & Save…** и выберите, куда сохранить результат.
-5. Готовый IPA появится внизу окна. Нажмите **AirDrop…** для выбора получателя, **Show in Finder** для просмотра файла или перетащите его в другое приложение.
+1. Drag an IPA file into the window or select it using the file picker.
+2. Select a `.p12` or `.pfx` file containing the private key and a `.mobileprovision` file that matches the certificate and the app's bundle ID.
+3. Wet Sign fills in the **Bundle ID** from the IPA. If you clear the field, Wet Sign uses the original ID. Click **Settings** in the main window to set a **Bundle ID Prefix**. Wet Sign adds the prefix before signing if the ID doesn't already begin with it. The provisioning profile must cover the final bundle ID.
+4. Enter the password if your certificate requires one, click **Sign & Save…**, and choose where to save the signed IPA.
+5. The signed IPA appears at the bottom of the window. Click **AirDrop…** to choose a recipient, click **Show in Finder** to locate the file, or drag it into another app.
 
-По умолчанию приложение предлагает имя `имя-signed.ipa`.
+The default output filename is `<name>-signed.ipa`.
 
-Wet Sign сохраняет копии сертификата, профиля и пароль в Keychain после успешной подписи или по кнопке **Save to Keychain**. При следующем запуске Wet Sign подставляет их автоматически. **Forget…** удаляет сохранённую запись. Во время подписи Wet Sign помещает файлы в закрытый временный каталог и передаёт пароль в zsign через стандартный ввод.
+Wet Sign saves copies of the certificate and provisioning profile, along with the password, in Keychain after a successful signing operation or when you click **Save to Keychain**. It loads the saved credentials automatically the next time you open the app. Click **Forget…** to remove the saved entry. During signing, Wet Sign stores the credential files in a private temporary directory and passes the password to zsign through standard input.
 
-## Сборка
+## Build
 
-Для сборки нужен Swift 6 или новее из Xcode или Command Line Tools. При первой сборке скрипт скачивает исходники zsign и OpenSSL, проверяет SHA-256 и собирает движок для архитектуры текущего Mac. Повторная сборка использует локальный кеш.
+Building requires Swift 6 or later from Xcode or the Command Line Tools. On the first build, the script downloads the zsign and OpenSSL source archives, verifies their SHA-256 checksums, and builds the engine for your Mac's architecture. Subsequent builds use the local cache.
 
 ```sh
 ./build.sh
 open "build/Wet Sign.app"
 ```
 
-Лицензии встроенных компонентов находятся в `Wet Sign.app/Contents/Resources/Licenses`.
+Licenses for bundled components are in `Wet Sign.app/Contents/Resources/Licenses`.
+
+See [AGENTS.md](AGENTS.md) for the source map and build verification commands for both platforms.

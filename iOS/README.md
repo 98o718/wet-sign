@@ -1,15 +1,15 @@
 # Wet Sign for iOS
 
-Отдельный нативный проект для iPhone и iPad с iOS 16 или новее. Wet Sign подписывает IPA на устройстве встроенной библиотекой zsign.
+Wet Sign for iOS is a separate native app for iPhone and iPad running iOS 16 or later. It signs IPA files on the device using the embedded zsign library.
 
-1. Откройте **Settings** через шестерёнку и выберите `.p12` или `.pfx`, `.mobileprovision` и пароль, если он задан. **Save** запоминает этот комплект в Keychain.
-2. Выберите **Choose IPA…**, при необходимости отредактируйте автоматически подставленный **Bundle ID**, затем нажмите **Sign IPA**. Если в **Settings** задан **Bundle ID Prefix**, Wet Sign добавит его перед подписью, если идентификатор ещё не начинается с этого префикса. Профиль должен покрывать итоговый Bundle ID. Для архивов с исполняемыми расширениями эта версия использует один подходящий wildcard-профиль.
-3. Нажмите **Install** и подтвердите системный запрос iOS или выберите **Share IPA**. Подписанные файлы также доступны в **Files → On My iPhone → Wet Sign → Signed**.
+1. Tap the gear icon to open **Settings**. Choose a `.p12` or `.pfx` file and a `.mobileprovision` file, then enter the password if required. Tap **Save** to store the credentials in Keychain.
+2. Tap **Choose IPA…**, edit the prefilled **Bundle ID** if needed, then tap **Sign IPA**. If you set a **Bundle ID Prefix** in **Settings**, Wet Sign adds it before signing if the ID doesn't already begin with it. The provisioning profile must cover the final bundle ID. For archives with executable app extensions, this version uses one matching wildcard provisioning profile.
+3. Tap **Install** and confirm the iOS prompt, or tap **Share IPA**. Signed files are also available in **Files → On My iPhone → Wet Sign → Signed**.
 
-**Install** использует тот же подход, что и [ForgeSign](https://github.com/Mesutcydev/ForgeSign-iOS). HTTPS-сервис `api.palera.in` получает название приложения, версию, Bundle ID и временный адрес на `127.0.0.1`, чтобы сформировать установочный манифест. IPA передаётся системному установщику по этому локальному адресу. Если системный запрос не открывается напрямую, Wet Sign показывает ссылку **Open the iOS installer** в Safari. После подтверждения вернитесь в Wet Sign и дождитесь передачи файла.
+**Install** uses the same approach as [ForgeSign](https://github.com/Mesutcydev/ForgeSign-iOS). The HTTPS service `api.palera.in` receives the app name, version, bundle ID, and a temporary URL on `127.0.0.1` to generate the installation manifest. The iOS installer downloads the IPA from that local URL. If the system prompt doesn't open directly, Wet Sign shows an **Open the iOS installer** link in Safari. After confirming the prompt, return to Wet Sign and wait for the transfer to finish.
 
-## Сборка
+## Build
 
-Откройте `WetSignMobile.xcodeproj` в Xcode с установленным iOS SDK. В **Signing & Capabilities** выберите свою команду и при необходимости укажите свой идентификатор для самого Wet Sign. Выберите подключённый iPhone и запустите схему **WetSignMobile**. Xcode подписывает само приложение Wet Sign отдельно от IPA, которые оно обрабатывает.
+Open `WetSignMobile.xcodeproj` in Xcode with the iOS SDK installed. In **Signing & Capabilities**, select your development team and set a custom bundle ID for Wet Sign if needed. Select a connected iPhone and run the **WetSignMobile** scheme. Xcode signs the Wet Sign app separately from the IPA files that Wet Sign processes.
 
-Первая сборка скачивает закреплённые версии zsign и OpenSSL, проверяет SHA-256 и собирает статическую библиотеку для выбранной платформы. Следующие сборки используют кеш. Установка подписанного IPA проверяется на физическом устройстве.
+The first build downloads pinned versions of zsign and OpenSSL, verifies their SHA-256 checksums, and builds a static library for the selected platform. Subsequent builds use the local cache. Verify installation of signed IPA files on a physical device.
