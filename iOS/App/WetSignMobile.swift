@@ -69,7 +69,7 @@ private struct SignScreen: View {
     private var header: some View {
         HStack {
             if let stamp = Self.stamp {
-                Image(uiImage: stamp).resizable().scaledToFit().frame(width: 88, height: 42)
+                Image(uiImage: stamp).resizable().scaledToFit().frame(width: 88)
                     .accessibilityLabel("Wet Sign")
             } else {
                 Text("Wet Sign").font(.system(.title2, design: .serif, weight: .bold)).italic().foregroundStyle(ink)
