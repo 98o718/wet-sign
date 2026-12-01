@@ -140,7 +140,7 @@ private struct SignScreen: View {
         let busy = ipa == nil ? model.busy : nil
 
         return HStack(spacing: 11) {
-            SigningGlyph(symbol: ipa == nil ? "doc.badge.plus" : "doc.zipper", size: 42, fill: SigningTheme.surface)
+            AppIcon(data: ipa?.icon, size: 42, fallbackSymbol: ipa == nil ? "doc.badge.plus" : "doc.zipper")
                 .opacity(busy == nil ? 1 : 0)
                 .overlay {
                     if busy != nil {

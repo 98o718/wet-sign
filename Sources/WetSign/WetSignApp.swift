@@ -378,6 +378,7 @@ private struct SignerView: View {
     @AppStorage(BundleID.prefixPreferenceKey) private var prefix = ""
     @State private var selection: IPASelection?
     @State private var originalBundleID: String?
+    @State private var appIcon: Data?
     @State private var bundleIDText = ""
     @State private var readingBundleID = false
     @State private var credentials = SigningCredentials()
@@ -418,7 +419,7 @@ private struct SignerView: View {
         .background(MacWorkspaceBackground())
         .tint(SigningTheme.ink)
         .task { await restoreCredentials() }
-        .task(id: selection?.id) { await loadBundleID() }
+        .task(id: selection?.id) { await loadAppInfo() }
         .alert("Remove saved signing credentials?", isPresented: $confirmingForget) {
             Button("Remove", role: .destructive, action: forgetCredentials)
             Button("Cancel", role: .cancel) {}
@@ -501,8 +502,7 @@ private struct SignerView: View {
     private var ipaPicker: some View {
         Button { chooseFile(.ipa) } label: {
             VStack(spacing: 7) {
-                SigningGlyph(symbol: ipa == nil ? "doc.badge.plus" : "doc.zipper", size: 44,
-                             fill: SigningTheme.surface)
+                AppIcon(data: appIcon, size: 44, fallbackSymbol: ipa == nil ? "doc.badge.plus" : "doc.zipper")
                 Text(ipa?.lastPathComponent ?? "Drop an IPA here")
                     .font(.system(size: 15, weight: .semibold))
                     .lineLimit(1)
@@ -860,6 +860,7 @@ private struct SignerView: View {
             withTransaction(transaction) {
                 selection = IPASelection(url: url)
                 originalBundleID = nil
+                appIcon = nil
                 bundleIDText = ""
                 readingBundleID = true
             }
@@ -878,12 +879,13 @@ private struct SignerView: View {
         }
     }
 
-    private func loadBundleID() async {
+    private func loadAppInfo() async {
         guard readingBundleID, let selection else { return }
-        let bundleID = await Task.detached(priority: .userInitiated) { IPAInfo.bundleID(at: selection.url) }.value
+        let info = await Task.detached(priority: .userInitiated) { IPAInfo.read(at: selection.url) }.value
         guard !Task.isCancelled, self.selection?.id == selection.id else { return }
-        originalBundleID = bundleID
-        bundleIDText = bundleID ?? ""
+        originalBundleID = info.bundleID
+        bundleIDText = info.bundleID ?? ""
+        appIcon = info.icon
         readingBundleID = false
     }
 

@@ -1,12 +1,72 @@
 import Foundation
 
 enum IPAInfo {
-    static func bundleID(at ipa: URL) -> String? {
+    struct AppInfo: Sendable {
+        let bundleID: String?
+        let icon: Data?
+    }
+
+    static func read(at ipa: URL) -> AppInfo {
+        // In unzip, * can span directories. Exclude nested bundles such as extensions and watch apps.
+        guard let data = unzip(["-p", ipa.path, "Payload/*.app/Info.plist", "-x", "Payload/*/*/Info.plist"],
+                               limit: 4 * 1024 * 1024),
+              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else {
+            return AppInfo(bundleID: nil, icon: nil)
+        }
+        let bundleID = (plist["CFBundleIdentifier"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return AppInfo(bundleID: bundleID, icon: icon(at: ipa, plist: plist))
+    }
+
+    private static func icon(at ipa: URL, plist: [String: Any]) -> Data? {
+        var arguments = ["-Z1", ipa.path]
+        arguments += iconNames(plist).map { "Payload/*.app/\($0)*" }
+        // Keep only files directly inside the app bundle, not in nested bundles.
+        arguments += ["-x", "Payload/*/*/*"]
+        guard let listing = unzip(arguments, limit: 1024 * 1024) else { return nil }
+        let candidates = String(decoding: listing, as: UTF8.self)
+            .split(separator: "\n")
+            .map(String.init)
+            .filter { entry in
+                let file = (entry as NSString).lastPathComponent
+                return file.lowercased().hasSuffix(".png") && !file.contains(where: { "*?[]".contains($0) })
+            }
+        guard let best = candidates.max(by: { scale($0) < scale($1) }),
+              let data = unzip(["-p", ipa.path, best], limit: 4 * 1024 * 1024),
+              data.starts(with: [0x89, 0x50, 0x4E, 0x47]) else { return nil }
+        return data
+    }
+
+    private static func iconNames(_ plist: [String: Any]) -> [String] {
+        var names: [String] = []
+        func append(_ value: Any?) {
+            guard let files = value as? [String] else { return }
+            for file in files {
+                let name = (file as NSString).lastPathComponent
+                if !name.isEmpty, !name.contains(where: { "*?[]\\".contains($0) }), !names.contains(name) {
+                    names.append(name)
+                }
+            }
+        }
+        if let icons = plist["CFBundleIcons"] as? [String: Any] {
+            append((icons["CFBundlePrimaryIcon"] as? [String: Any])?["CFBundleIconFiles"])
+        }
+        append(plist["CFBundleIconFiles"])
+        for name in ["AppIcon", "Icon"] where !names.contains(name) { names.append(name) }
+        return names
+    }
+
+    private static func scale(_ entry: String) -> Int {
+        let name = (entry as NSString).lastPathComponent
+        if name.contains("@3x") { return 3 }
+        if name.contains("@2x") { return 2 }
+        return 1
+    }
+
+    private static func unzip(_ arguments: [String], limit: Int) -> Data? {
         let process = Process()
         let output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        // In unzip, * can span directories. Exclude nested bundles such as extensions and watch apps.
-        process.arguments = ["-p", ipa.path, "Payload/*.app/Info.plist", "-x", "Payload/*/*/Info.plist"]
+        process.arguments = arguments
         process.environment = [:]
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
@@ -22,17 +82,14 @@ enum IPAInfo {
                     process.waitUntilExit()
                 }
             }
-            let limit = 4 * 1024 * 1024
             var data = Data()
             while let chunk = try reader.read(upToCount: 64 * 1024), !chunk.isEmpty {
                 guard data.count + chunk.count <= limit else { return nil }
                 data.append(chunk)
             }
             process.waitUntilExit()
-            guard process.terminationStatus == 0,
-                  let plist = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
-                  let bundleID = plist["CFBundleIdentifier"] as? String, !bundleID.isEmpty else { return nil }
-            return bundleID
+            guard process.terminationStatus == 0 else { return nil }
+            return data
         } catch {
             return nil
         }

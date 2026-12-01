@@ -10,6 +10,7 @@ struct MobileIPA: Sendable {
     let name: String
     let bundleID: String
     let version: String
+    let icon: Data?
 
     init(url: URL) throws {
         var plistBytes = [CChar](repeating: 0, count: 4 * 1024 * 1024 + 1)
@@ -26,6 +27,11 @@ struct MobileIPA: Sendable {
         self.name = (plist["CFBundleDisplayName"] as? String) ?? (plist["CFBundleName"] as? String)
             ?? url.deletingPathExtension().lastPathComponent
         self.version = (plist["CFBundleVersion"] as? String) ?? "1"
+        var iconBytes = [CChar](repeating: 0, count: 4 * 1024 * 1024)
+        let iconLength = iconBytes.withUnsafeMutableBufferPointer { buffer in
+            wet_sign_read_ipa_icon(url.path, buffer.baseAddress, buffer.count)
+        }
+        self.icon = iconLength > 0 ? Data(bytes: iconBytes, count: Int(iconLength)) : nil
     }
 }
 

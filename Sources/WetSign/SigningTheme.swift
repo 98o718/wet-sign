@@ -76,6 +76,37 @@ struct SigningGlyph: View {
     }
 }
 
+/// The selected app's icon with iOS-style rounded corners; falls back to a document glyph.
+struct AppIcon: View {
+    let data: Data?
+    var size: CGFloat = 42
+    var fallbackSymbol = "doc.zipper"
+
+    var body: some View {
+        if let image = data.flatMap(PlatformImage.init(data:)) {
+            #if os(iOS)
+            icon(Image(uiImage: image))
+            #else
+            icon(Image(nsImage: image))
+            #endif
+        } else {
+            SigningGlyph(symbol: fallbackSymbol, size: size, fill: SigningTheme.surface)
+        }
+    }
+
+    private func icon(_ image: Image) -> some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+        return image
+            .resizable()
+            .interpolation(.high)
+            .scaledToFill()
+            .frame(width: size, height: size)
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(SigningTheme.line).allowsHitTesting(false) }
+            .accessibilityHidden(true)
+    }
+}
+
 /// The Wet Sign ink stamp, rendered as a tintable mark so it adapts to the appearance.
 struct SigningStamp: View {
     let width: CGFloat

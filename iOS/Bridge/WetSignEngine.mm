@@ -112,6 +112,87 @@ int32_t wet_sign_read_ipa_info(const char *ipa, char *plist, size_t capacity) {
     return static_cast<int32_t>(info.size());
 }
 
+int32_t wet_sign_read_ipa_icon(const char *ipa, char *icon, size_t capacity) {
+    @autoreleasepool {
+        std::string folder, info;
+        if (!inspect(ipa, folder, info)) return 0;
+        NSDictionary *plist = properties([NSData dataWithBytes:info.data() length:info.size()]);
+        NSMutableArray<NSString *> *names = [NSMutableArray array];
+        void (^collect)(NSDictionary *) = ^(NSDictionary *dict) {
+            NSArray *files = dict[@"CFBundleIconFiles"];
+            if (![files isKindOfClass:NSArray.class]) return;
+            for (id value in files) {
+                if (![value isKindOfClass:NSString.class]) continue;
+                NSString *name = [(NSString *)value lastPathComponent];
+                if (name.length && ![names containsObject:name]) [names addObject:name];
+            }
+        };
+        NSDictionary *icons = plist[@"CFBundleIcons"];
+        if ([icons isKindOfClass:NSDictionary.class]) {
+            NSDictionary *primary = icons[@"CFBundlePrimaryIcon"];
+            if ([primary isKindOfClass:NSDictionary.class]) collect(primary);
+        }
+        collect(plist);
+        for (NSString *name in @[@"AppIcon", @"Icon"]) {
+            if (![names containsObject:name]) [names addObject:name];
+        }
+
+        // Pick the highest-scale PNG directly inside the app bundle; inspect() already vetted every path.
+        const std::string prefix = folder + "/";
+        std::string best;
+        int bestScale = 0;
+        unzFile archive = unzOpen64(ipa);
+        if (!archive) return 0;
+        int status = unzGoToFirstFile(archive);
+        while (status == UNZ_OK) {
+            unz_file_info64 entry{};
+            char name[PATH_MAX]{};
+            if (unzGetCurrentFileInfo64(archive, &entry, name, sizeof(name), nullptr, 0, nullptr, 0) != UNZ_OK ||
+                entry.size_filename >= sizeof(name)) break;
+            const std::string path(name, entry.size_filename);
+            if (path.compare(0, prefix.size(), prefix) == 0 &&
+                path.find('/', prefix.size()) == std::string::npos &&
+                entry.uncompressed_size > 0 && entry.uncompressed_size <= plistLimit &&
+                entry.uncompressed_size <= capacity) {
+                NSString *file = [NSString stringWithUTF8String:path.c_str() + prefix.size()];
+                if (file && [file.pathExtension.lowercaseString isEqualToString:@"png"]) {
+                    NSString *stem = file.stringByDeletingPathExtension;
+                    for (NSString *base in names) {
+                        if (![stem hasPrefix:base]) continue;
+                        const int scale = [stem hasSuffix:@"@3x"] ? 3 : [stem hasSuffix:@"@2x"] ? 2 : 1;
+                        if (scale > bestScale) { bestScale = scale; best = path; }
+                        break;
+                    }
+                }
+            }
+            status = unzGoToNextFile(archive);
+        }
+
+        int32_t length = 0;
+        if (!best.empty()) {
+            status = unzGoToFirstFile(archive);
+            while (status == UNZ_OK) {
+                unz_file_info64 entry{};
+                char name[PATH_MAX]{};
+                if (unzGetCurrentFileInfo64(archive, &entry, name, sizeof(name), nullptr, 0, nullptr, 0) != UNZ_OK ||
+                    entry.size_filename >= sizeof(name)) break;
+                if (best == std::string(name, entry.size_filename)) {
+                    std::string data;
+                    if (readEntry(archive, static_cast<size_t>(entry.uncompressed_size), data) &&
+                        data.size() >= 8 && memcmp(data.data(), "\x89PNG\r\n\x1a\n", 8) == 0) {
+                        memcpy(icon, data.data(), data.size());
+                        length = static_cast<int32_t>(data.size());
+                    }
+                    break;
+                }
+                status = unzGoToNextFile(archive);
+            }
+        }
+        unzClose(archive);
+        return length;
+    }
+}
+
 int32_t wet_sign_run(const char *ipa, const char *certificate, const char *profile,
                      const char *password, const char *bundle_id, const char *work, const char *output) {
     @autoreleasepool {
