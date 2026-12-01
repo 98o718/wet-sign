@@ -23,7 +23,7 @@ enum CredentialKeychain {
             case errSecInteractionNotAllowed, errSecAuthFailed, errSecUserCanceled:
                 "Unlock this device and allow Wet Sign to access its saved credentials."
             default:
-                "Keychain returned error \(status)."
+                "Wet Sign could not access its saved credentials in Keychain. Add them again to continue."
             }
         }
     }

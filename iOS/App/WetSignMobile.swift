@@ -15,9 +15,6 @@ private enum SignSheet: Identifiable {
 }
 
 private struct SignScreen: View {
-    private static let stamp = UIImage(named: "WetSignStamp") ?? Bundle.main.url(forResource: "WetSignStamp", withExtension: "png")
-        .flatMap { UIImage(contentsOfFile: $0.path) }
-
     @AppStorage(BundleID.prefixPreferenceKey) private var prefix = ""
     @StateObject private var model = WetSignModel()
     @State private var sheet: SignSheet?
@@ -60,7 +57,6 @@ private struct SignScreen: View {
             }
         }
         .background(SigningTheme.canvas.ignoresSafeArea())
-        .preferredColorScheme(.light)
         .tint(SigningTheme.ink)
         .task { await model.load() }
         .sheet(item: $sheet) { sheet in
@@ -75,13 +71,7 @@ private struct SignScreen: View {
 
     private var workspaceHeader: some View {
         HStack(spacing: 12) {
-            if let stamp = Self.stamp {
-                Image(uiImage: stamp)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 69, height: 51)
-                    .accessibilityLabel("Wet Sign")
-            }
+            SigningStamp(width: 69)
             Spacer(minLength: 0)
             Button(action: openSettings) {
                 Label("Settings", systemImage: "gearshape")
@@ -165,7 +155,7 @@ private struct SignScreen: View {
                 Text(busy ?? (ipa == nil ? "Browse the Files app" : "Replace IPA"))
                     .font(.footnote)
                     .foregroundStyle(SigningTheme.muted)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
             }
             Spacer(minLength: 0)
             Image(systemName: "chevron.right")
@@ -195,7 +185,7 @@ private struct SignScreen: View {
                             Text(identifier.isEmpty ? (original ?? "Keep original") : identifier)
                                 .font(.footnote.monospaced())
                                 .foregroundStyle(SigningTheme.muted)
-                                .lineLimit(1)
+                                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                                 .truncationMode(.middle)
                         }
                     }
@@ -250,7 +240,7 @@ private struct SignScreen: View {
 
     private var setupPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("Signing setup")
+            sectionTitle("Signing credentials")
             if let message = model.keychainStatus {
                 SigningNotice(message: message, isError: true)
             }
@@ -267,24 +257,42 @@ private struct SignScreen: View {
             }
             .buttonStyle(SigningButtonStyle())
             .disabled(model.locked)
+            if !model.credentials.isComplete {
+                Text("A certificate signs the app. The provisioning profile must cover its final Bundle ID.")
+                    .font(.footnote)
+                    .foregroundStyle(SigningTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(16)
         .signingSurface()
     }
 
     private func credentialStatus(_ title: String, file: CredentialFile?) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: file == nil ? "circle.dashed" : "checkmark.circle.fill")
-                .foregroundStyle(file == nil ? SigningTheme.muted : SigningTheme.success)
-                .accessibilityHidden(true)
-            Text(title)
-                .foregroundStyle(SigningTheme.text)
-            Spacer(minLength: 0)
-            Text(file?.name ?? "Required")
-                .foregroundStyle(SigningTheme.muted)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .layoutPriority(file == nil ? 1 : 0)
+        let icon = Image(systemName: file == nil ? "circle.dashed" : "checkmark.circle.fill")
+            .foregroundStyle(file == nil ? SigningTheme.muted : SigningTheme.success)
+            .accessibilityHidden(true)
+        let value = Text(file?.name ?? "Required")
+            .foregroundStyle(SigningTheme.muted)
+            .lineLimit(1)
+            .truncationMode(.middle)
+        return Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        icon
+                        Text(title).foregroundStyle(SigningTheme.text)
+                    }
+                    value
+                }
+            } else {
+                HStack(spacing: 8) {
+                    icon
+                    Text(title).foregroundStyle(SigningTheme.text)
+                    Spacer(minLength: 0)
+                    value.layoutPriority(file == nil ? 1 : 0)
+                }
+            }
         }
         .font(.footnote)
         .accessibilityElement(children: .combine)

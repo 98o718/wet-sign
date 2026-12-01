@@ -10,7 +10,6 @@ struct WetSignApp: App {
         Window("Wet Sign", id: "signer") {
             SignerView(openSettings: openSettings)
                 .keyboardFocusFeedback()
-                .preferredColorScheme(.light)
                 .background(WindowAttachment { auxiliaryWindows.signer = $0 })
         }
         .windowStyle(.hiddenTitleBar)
@@ -48,8 +47,7 @@ private final class AuxiliaryWindows {
                 .padding(.top, titlebarHeight)
                 .background(MacWorkspaceBackground())
                 .ignoresSafeArea()
-                .keyboardFocusFeedback()
-                .preferredColorScheme(.light))
+                .keyboardFocusFeedback())
             if #available(macOS 13.3, *) {
                 host.safeAreaRegions = []
             }
@@ -169,6 +167,7 @@ private struct SigningSettings: View {
     let close: () -> Void
     @AppStorage(BundleID.prefixPreferenceKey) private var prefix = ""
     @State private var draft = ""
+    @FocusState private var prefixFocused: Bool
 
     private var validPrefix: Bool { BundleID.normalizedPrefix(draft) != nil }
 
@@ -219,7 +218,12 @@ private struct SigningSettings: View {
                 .frame(height: 34)
                 .signingSurface(radius: SigningTheme.controlRadius, fill: SigningTheme.input)
                 .macPointerFeedback(in: outline)
-                .keyboardFocusRing(in: outline)
+                .focused($prefixFocused)
+                .overlay {
+                    if prefixFocused {
+                        outline.strokeBorder(SigningTheme.ink).allowsHitTesting(false)
+                    }
+                }
                 .onSubmit(save)
             Text(validPrefix
                  ? "Applied before signing when the Bundle ID is missing this prefix. Leave blank to turn it off."
@@ -247,7 +251,7 @@ private struct AboutWetSign: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack(spacing: 14) {
-                MacStamp(width: 76)
+                SigningStamp(width: 76)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Wet Sign")
@@ -295,23 +299,6 @@ private struct AboutWetSign: View {
         }
         .font(.subheadline)
         .accessibilityElement(children: .combine)
-    }
-}
-
-private struct MacStamp: View {
-    let width: CGFloat
-    private static let image = Bundle.main.url(forResource: "WetSignStamp", withExtension: "png")
-        .flatMap { NSImage(contentsOf: $0) }
-
-    var body: some View {
-        if let image = Self.image {
-            Image(nsImage: image)
-                .resizable()
-                .interpolation(.high)
-                .scaledToFit()
-                .frame(width: width)
-                .accessibilityLabel("Wet Sign")
-        }
     }
 }
 
@@ -406,7 +393,6 @@ private struct SignerView: View {
     @State private var shareFailure: String?
     @State private var failure: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.keyboardFocusVisible) private var keyboardFocusVisible
     @FocusState private var focusedField: Field?
 
     private enum Field { case bundleID, password }
@@ -453,7 +439,7 @@ private struct SignerView: View {
 
     private var header: some View {
         HStack(spacing: 14) {
-            MacStamp(width: 66)
+            SigningStamp(width: 66)
             Text("Sign an IPA")
                 .font(.system(size: 29, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
@@ -479,7 +465,7 @@ private struct SignerView: View {
             bundleIDField
         }
         .padding(18)
-        .frame(minHeight: 280, alignment: .topLeading)
+        .frame(minHeight: 300, alignment: .topLeading)
         .signingSurface()
     }
 
@@ -494,15 +480,21 @@ private struct SignerView: View {
             .disabled(signing || keychainBusy)
             passwordField
             keychainActions
+            if !credentials.isComplete {
+                Text("A certificate signs the app. The provisioning profile must cover its final Bundle ID.")
+                    .font(.footnote)
+                    .foregroundStyle(SigningTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(18)
-        .frame(minHeight: 280, alignment: .topLeading)
+        .frame(minHeight: 300, alignment: .topLeading)
         .signingSurface()
     }
 
     private func panelTitle(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 17, weight: .semibold))
+            .font(.system(.title3, design: .serif, weight: .semibold))
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -597,7 +589,7 @@ private struct SignerView: View {
         return shape.fill(SigningTheme.input)
             .overlay {
                 shape.strokeBorder(
-                    focusedField == field && keyboardFocusVisible ? SigningTheme.ink : SigningTheme.line
+                    focusedField == field ? SigningTheme.ink : SigningTheme.line
                 )
                     .allowsHitTesting(false)
             }
@@ -772,8 +764,8 @@ private struct SignerView: View {
                 signedFile = nil
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .frame(width: 16)
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 18)
             }
             .macSigningButton(appearance: .quiet)
             .accessibilityLabel("Dismiss signed IPA notification")

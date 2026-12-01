@@ -1,28 +1,54 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+typealias PlatformColor = UIColor
+typealias PlatformImage = UIImage
+#else
+import AppKit
+typealias PlatformColor = NSColor
+typealias PlatformImage = NSImage
+#endif
 
 enum SigningTheme {
-    static let canvas = color(0xF3F5F9)
-    static let surface = color(0xFFFFFF)
-    static let text = color(0x182338)
-    static let muted = color(0x526078)
-    static let line = color(0xDCE3EF)
-    static let ink = color(0x1F408F)
-    static let tint = color(0xE9EFFB)
-    static let input = color(0xF5F7FB)
-    static let success = color(0x236343)
-    static let successFill = color(0xECF6F0)
-    static let error = color(0xA02F30)
-    static let errorFill = color(0xFBEEEE)
+    // Light: cool paper with blue ink. Dark: the signing desk at night, ink luminous.
+    static let canvas = adaptive(light: 0xF3F5F9, dark: 0x0E1420)
+    static let surface = adaptive(light: 0xFFFFFF, dark: 0x171E2D)
+    static let text = adaptive(light: 0x182338, dark: 0xE9EEF7)
+    static let muted = adaptive(light: 0x526078, dark: 0x9FADC4)
+    static let line = adaptive(light: 0xDCE3EF, dark: 0x2B3549)
+    static let ink = adaptive(light: 0x1F408F, dark: 0x82A9F2)
+    static let tint = adaptive(light: 0xE9EFFB, dark: 0x1D2942)
+    static let input = adaptive(light: 0xF5F7FB, dark: 0x101725)
+    static let success = adaptive(light: 0x236343, dark: 0x63C295)
+    static let successFill = adaptive(light: 0xECF6F0, dark: 0x14271F)
+    static let error = adaptive(light: 0xA02F30, dark: 0xE28080)
+    static let errorFill = adaptive(light: 0xFBEEEE, dark: 0x2B1819)
 
     static let panelRadius: CGFloat = 18
     static let controlRadius: CGFloat = 10
 
-    private static func color(_ hex: UInt32) -> Color {
-        Color(
-            red: Double((hex >> 16) & 0xFF) / 255,
-            green: Double((hex >> 8) & 0xFF) / 255,
-            blue: Double(hex & 0xFF) / 255
-        )
+    private static func adaptive(light: UInt32, dark: UInt32) -> Color {
+        #if os(iOS)
+        return Color(uiColor: UIColor { trait in
+            platformColor(trait.userInterfaceStyle == .dark ? dark : light)
+        })
+        #else
+        return Color(nsColor: NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            return platformColor(isDark ? dark : light)
+        })
+        #endif
+    }
+
+    private static func platformColor(_ hex: UInt32) -> PlatformColor {
+        let red = CGFloat((hex >> 16) & 0xFF) / 255
+        let green = CGFloat((hex >> 8) & 0xFF) / 255
+        let blue = CGFloat(hex & 0xFF) / 255
+        #if os(iOS)
+        return UIColor(red: red, green: green, blue: blue, alpha: 1)
+        #else
+        return NSColor(srgbRed: red, green: green, blue: blue, alpha: 1)
+        #endif
     }
 }
 
@@ -47,6 +73,42 @@ struct SigningGlyph: View {
             .frame(width: size, height: size)
             .background(fill, in: RoundedRectangle(cornerRadius: size * 0.26))
             .accessibilityHidden(true)
+    }
+}
+
+/// The Wet Sign ink stamp, rendered as a tintable mark so it adapts to the appearance.
+struct SigningStamp: View {
+    let width: CGFloat
+    private static let image: PlatformImage? = {
+        #if os(iOS)
+        if let named = UIImage(named: "WetSignStamp") { return named }
+        return Bundle.main.url(forResource: "WetSignStamp", withExtension: "png")
+            .flatMap { UIImage(contentsOfFile: $0.path) }
+        #else
+        return Bundle.main.url(forResource: "WetSignStamp", withExtension: "png")
+            .flatMap { NSImage(contentsOf: $0) }
+        #endif
+    }()
+
+    var body: some View {
+        if let image = Self.image {
+            #if os(iOS)
+            mark(Image(uiImage: image))
+            #else
+            mark(Image(nsImage: image))
+            #endif
+        }
+    }
+
+    private func mark(_ image: Image) -> some View {
+        image
+            .resizable()
+            .interpolation(.high)
+            .renderingMode(.template)
+            .scaledToFit()
+            .frame(width: width)
+            .foregroundStyle(SigningTheme.ink)
+            .accessibilityLabel("Wet Sign")
     }
 }
 
