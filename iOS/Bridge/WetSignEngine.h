@@ -1,0 +1,19 @@
+#ifndef WET_SIGN_ENGINE_H
+#define WET_SIGN_ENGINE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// UTF-8 paths. The caller owns the output buffer and the private working directory.
+int32_t wet_sign_read_ipa_info(const char *ipa, char *plist, size_t capacity);
+int32_t wet_sign_run(const char *ipa, const char *certificate, const char *profile,
+                     const char *password, const char *bundle_id, const char *work, const char *output);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

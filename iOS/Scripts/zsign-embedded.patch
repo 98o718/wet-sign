@@ -1,0 +1,84 @@
+--- a/src/openssl.h
++++ b/src/openssl.h
+@@ -5,6 +5,9 @@
+ {
+ public:
+ 	ZSignAsset();
++	~ZSignAsset();
++	ZSignAsset(const ZSignAsset&) = delete;
++	ZSignAsset& operator=(const ZSignAsset&) = delete;
+ 
+ public:
+ 	bool Init(const string& strCertFile, 
+--- a/src/openssl.cpp
++++ b/src/openssl.cpp
+@@ -825,6 +825,13 @@
+ 	m_bSHA256Only = false;
+ }
+ 
++ZSignAsset::~ZSignAsset()
++{
++	EVP_PKEY_free(static_cast<EVP_PKEY*>(m_evpPKey));
++	X509_free(static_cast<X509*>(m_x509Cert));
++	sk_X509_pop_free(static_cast<STACK_OF(X509)*>(m_caCerts), X509_free);
++}
++
+ bool ZSignAsset::Init(
+ 	const string& strCertFile,
+ 	const string& strPKeyFile, 
+@@ -883,7 +890,8 @@
+ 			evpPKey = d2i_PrivateKey_bio(bioPKey, NULL);
+ 			if (NULL == evpPKey) {
+ 				BIO_reset(bioPKey);
+-				OSSL_PROVIDER_load(NULL, "legacy");
++				static OSSL_PROVIDER* legacy = OSSL_PROVIDER_load(NULL, "legacy");
++				(void)legacy;
+ 				PKCS12* p12 = d2i_PKCS12_bio(bioPKey, NULL);
+ 				if (NULL != p12) {
+ 					STACK_OF(X509)* caCerts = NULL;
+@@ -945,11 +953,14 @@
+ 	}
+ 
+ 	if (NULL == x509Cert) {
++		EVP_PKEY_free(evpPKey);
+ 		ZLog::Error(">>> Can't find paired certificate and private key!\n");
+ 		return false;
+ 	}
+ 
+ 	if (!GetCertSubjectCN(x509Cert, m_strSubjectCN)) {
++		EVP_PKEY_free(evpPKey);
++		X509_free(x509Cert);
+ 		ZLog::Error(">>> Can't find paired certificate subject common name!\n");
+ 		return false;
+ 	}
+--- a/src/signing.cpp
++++ b/src/signing.cpp
+@@ -112,7 +112,7 @@
+ 		return false;
+ 	}
+ 
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(WET_SIGN_EMBEDDED)
+ 	if (ZFile::IsFileExists("/usr/bin/csreq")) {
+ 		string strTempFile;
+ 		ZUtil::StringFormatV(strTempFile, "/tmp/Requirements_%llu.blob", ZUtil::GetMicroSecond());
+--- a/src/bundle.cpp
++++ b/src/bundle.cpp
+@@ -424,6 +424,17 @@
+ 		}
+ 	}
+ 
++	// A single wildcard profile can cover executable child bundles too.
++	if (!m_pSignAssets && strFolder != "/" &&
++		(ZFile::IsPathSuffix(strBaseFolder, ".app") || ZFile::IsPathSuffix(strBaseFolder, ".appex"))) {
++		const string& appID = m_pSignAsset->m_strApplicationId;
++		const size_t dot = appID.find('.');
++		if (dot == string::npos || appID.empty() || appID.back() != '*') return false;
++		const string prefix = appID.substr(dot + 1, appID.size() - dot - 2);
++		if (strBundleId.size() <= prefix.size() || strBundleId.compare(0, prefix.size(), prefix) != 0 ||
++			!ZFile::WriteFileV(m_pSignAsset->m_strProvData, "%s/embedded.mobileprovision", strBaseFolder.c_str())) return false;
++	}
++
+ 	ZFile::CreateFolderV("%s/_CodeSignature", strBaseFolder.c_str());
+ 	string strCodeResFile = strBaseFolder + "/_CodeSignature/CodeResources";
+ 

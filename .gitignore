@@ -1,0 +1,12 @@
+.build/
+build/
+.DS_Store
+*.ipa
+*.p12
+*.pfx
+*.mobileprovision
+
+# Local Xcode settings and artwork drafts
+xcuserdata/
+DerivedData/
+/design/

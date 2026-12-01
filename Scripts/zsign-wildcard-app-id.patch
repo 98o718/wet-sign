@@ -1,0 +1,29 @@
+--- a/src/archo.cpp
++++ b/src/archo.cpp
+@@ -339,8 +339,24 @@
+ 
+ 	string strEmptyEntitlements = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict/>\n</plist>\n";
+ 	ZSign::SlotBuildRequirements(strBundleId, pSignAsset->m_strSubjectCN, strRequirementsSlot);
+-	ZSign::SlotBuildEntitlements(IsExecute() ? pSignAsset->m_strEntitleData : strEmptyEntitlements, strEntitlementsSlot);
+-	ZSign::SlotBuildDerEntitlements(IsExecute() ? pSignAsset->m_strEntitleData : "", strDerEntitlementsSlot);
++	string entitlements = pSignAsset->m_strEntitleData;
++	const string& appID = pSignAsset->m_strApplicationId;
++	if (IsExecute() && !appID.empty() && appID.back() == '*') {
++		size_t dot = appID.find('.');
++		jvalue plist;
++		if (dot == string::npos || !plist.read_plist(entitlements)) return false;
++		const string prefix = appID.substr(0, dot + 1);
++		plist["application-identifier"] = prefix + strBundleId;
++		if (plist.has("keychain-access-groups")) {
++			jvalue& groups = plist["keychain-access-groups"];
++			for (size_t i = 0; i < groups.size(); ++i) {
++				if (string(groups[i].as_cstr()) == prefix + "*") groups[i] = prefix + strBundleId;
++			}
++		}
++		plist.style_write_plist(entitlements);
++	}
++	ZSign::SlotBuildEntitlements(IsExecute() ? entitlements : strEmptyEntitlements, strEntitlementsSlot);
++	ZSign::SlotBuildDerEntitlements(IsExecute() ? entitlements : "", strDerEntitlementsSlot);
+ 
+ 	string strRequirementsSlotSHA1;
+ 	string strRequirementsSlotSHA256;
