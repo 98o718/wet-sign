@@ -354,17 +354,10 @@ private struct SignerView: View {
                     .frame(width: 111)
                     .accessibilityHidden(true)
             }
-            VStack(alignment: .leading, spacing: 9) {
-                Text("Sign an IPA")
-                    .font(.system(size: 29, weight: .regular, design: .serif))
-                    .tracking(-0.65)
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-                Text("Signing is local.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text("Files stay on this Mac.")
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
             Button(action: openSettings) {
                 Label("Settings", systemImage: "gearshape")
             }
