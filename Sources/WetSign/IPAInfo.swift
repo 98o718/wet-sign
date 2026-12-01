@@ -1,5 +1,11 @@
 import Foundation
 
+struct AppMetadata: Sendable {
+    let bundleID: String
+    let name: String
+    let version: String
+}
+
 enum IPAInfo {
     struct AppInfo: Sendable {
         let bundleID: String?
@@ -7,14 +13,24 @@ enum IPAInfo {
     }
 
     static func read(at ipa: URL) -> AppInfo {
-        // In unzip, * can span directories. Exclude nested bundles such as extensions and watch apps.
-        guard let data = unzip(["-p", ipa.path, "Payload/*.app/Info.plist", "-x", "Payload/*/*/Info.plist"],
-                               limit: 4 * 1024 * 1024),
-              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else {
-            return AppInfo(bundleID: nil, icon: nil)
-        }
+        guard let plist = infoPlist(at: ipa) else { return AppInfo(bundleID: nil, icon: nil) }
         let bundleID = (plist["CFBundleIdentifier"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         return AppInfo(bundleID: bundleID, icon: icon(at: ipa, plist: plist))
+    }
+
+    static func metadata(at ipa: URL) -> AppMetadata? {
+        guard let plist = infoPlist(at: ipa),
+              let bundleID = plist["CFBundleIdentifier"] as? String, !bundleID.isEmpty else { return nil }
+        let name = (plist["CFBundleDisplayName"] as? String) ?? (plist["CFBundleName"] as? String) ?? "App"
+        let version = (plist["CFBundleShortVersionString"] as? String) ?? (plist["CFBundleVersion"] as? String) ?? "1.0"
+        return AppMetadata(bundleID: bundleID, name: name, version: version)
+    }
+
+    private static func infoPlist(at ipa: URL) -> [String: Any]? {
+        // In unzip, * can span directories. Exclude nested bundles such as extensions and watch apps.
+        guard let data = unzip(["-p", ipa.path, "Payload/*.app/Info.plist", "-x", "Payload/*/*/Info.plist"],
+                               limit: 4 * 1024 * 1024) else { return nil }
+        return (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any]
     }
 
     private static func icon(at ipa: URL, plist: [String: Any]) -> Data? {

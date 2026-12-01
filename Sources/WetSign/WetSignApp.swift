@@ -391,6 +391,8 @@ private struct SignerView: View {
     @State private var dropTarget = false
     @State private var signedFile: URL?
     @State private var airDrop = AirDropPresentation()
+    @StateObject private var linkShare = InstallLinkShare()
+    @State private var copiedLink = false
     @State private var shareFailure: String?
     @State private var failure: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -420,6 +422,7 @@ private struct SignerView: View {
         .tint(SigningTheme.ink)
         .task { await restoreCredentials() }
         .task(id: selection?.id) { await loadAppInfo() }
+        .onDisappear { linkShare.stop() }
         .alert("Remove saved signing credentials?", isPresented: $confirmingForget) {
             Button("Remove", role: .destructive, action: forgetCredentials)
             Button("Cancel", role: .cancel) {}
@@ -726,6 +729,55 @@ private struct SignerView: View {
 
     private func resultRow(_ file: URL) -> some View {
         HStack(spacing: 8) {
+            resultIdentity(file)
+            resultActions(file)
+        }
+        .padding(8)
+        .workspaceGlass(tint: SigningTheme.success.opacity(0.20), in: RoundedRectangle(cornerRadius: 14))
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: linkShare.phase)
+        .onChange(of: linkShare.phase) { _ in copiedLink = false }
+    }
+
+    @ViewBuilder
+    private func resultIdentity(_ file: URL) -> some View {
+        switch linkShare.phase {
+        case .starting:
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 32, height: 32)
+                    .accessibilityLabel("Creating install link")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Creating install link…")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SigningTheme.success)
+                    Text("Opening a temporary tunnel for this IPA")
+                        .font(.footnote)
+                        .foregroundStyle(SigningTheme.muted)
+                        .lineLimit(1)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .live(let url):
+            HStack(spacing: 8) {
+                SigningGlyph(symbol: "link", size: 32, foreground: SigningTheme.success, fill: SigningTheme.surface)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Install link")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SigningTheme.success)
+                    Text(url.absoluteString)
+                        .font(.system(.footnote, design: .monospaced))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help("Anyone with this link can install the app while Wet Sign stays open and this Mac is awake.\n"
+                + "Only devices registered in your provisioning profile can complete the install.")
+        default:
             HStack(spacing: 8) {
                 SigningGlyph(symbol: "checkmark", size: 32, foreground: SigningTheme.success, fill: SigningTheme.surface)
                 VStack(alignment: .leading, spacing: 3) {
@@ -744,6 +796,40 @@ private struct SignerView: View {
             .macPointerFeedback(in: RoundedRectangle(cornerRadius: SigningTheme.controlRadius))
             .help("\(file.lastPathComponent)\nDrag the signed IPA to another app or folder.")
             .onDrag { NSItemProvider(object: file as NSURL) }
+        }
+    }
+
+    @ViewBuilder
+    private func resultActions(_ file: URL) -> some View {
+        switch linkShare.phase {
+        case .starting:
+            Button("Stop") { linkShare.stop() }
+                .macSigningButton(appearance: .quiet)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("Stop creating the install link")
+        case .live(let url):
+            Button { copyLink(url) } label: {
+                // Reserve the wider "Copied" layout so the button does not resize on feedback.
+                Label("Copied", systemImage: "doc.on.doc")
+                    .opacity(0)
+                    .accessibilityHidden(true)
+                    .overlay {
+                        Label(copiedLink ? "Copied" : "Copy", systemImage: copiedLink ? "checkmark" : "doc.on.doc")
+                            .fixedSize()
+                            .accessibilityLabel(copiedLink ? "Copied" : "Copy")
+                    }
+            }
+            .macSigningButton()
+            .fixedSize(horizontal: true, vertical: false)
+            .help("Copy the install link")
+            Button { linkShare.stop() } label: {
+                Label("Stop", systemImage: "stop.fill")
+            }
+            .macSigningButton(appearance: .quiet, destructive: true)
+            .fixedSize(horizontal: true, vertical: false)
+            .help("Close the tunnel and retire this link")
+            dismissButton
+        default:
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
                 .macSigningButton()
                 .fixedSize(horizontal: true, vertical: false)
@@ -759,20 +845,53 @@ private struct SignerView: View {
                     .padding(14)
                     .frame(maxWidth: 280, alignment: .leading)
             }
-            Button {
-                shareFailure = nil
-                signedFile = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 18)
+            Button { linkShare.start(ipa: file) } label: {
+                Label("Share Link", systemImage: "link")
             }
-            .macSigningButton(appearance: .quiet)
-            .accessibilityLabel("Dismiss signed IPA notification")
-            .help("Dismiss")
+            .macSigningButton()
+            .fixedSize(horizontal: true, vertical: false)
+            .help("Create a temporary install link for this IPA")
+            .popover(isPresented: linkFailurePresented, arrowEdge: .bottom) {
+                if case .failed(let message) = linkShare.phase {
+                    Text(message)
+                        .padding(14)
+                        .frame(maxWidth: 280, alignment: .leading)
+                }
+            }
+            dismissButton
         }
-        .padding(8)
-        .workspaceGlass(tint: SigningTheme.success.opacity(0.20), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var dismissButton: some View {
+        Button {
+            linkShare.stop()
+            shareFailure = nil
+            signedFile = nil
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 18)
+        }
+        .macSigningButton(appearance: .quiet)
+        .accessibilityLabel("Dismiss signed IPA notification")
+        .help("Dismiss")
+    }
+
+    private var linkFailurePresented: Binding<Bool> {
+        Binding(
+            get: { if case .failed = linkShare.phase { return true } else { return false } },
+            set: { if !$0 { linkShare.clearFailure() } }
+        )
+    }
+
+    private func copyLink(_ url: URL) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        copiedLink = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.6))
+            copiedLink = false
+        }
     }
 
     private func shareViaAirDrop(_ file: URL) {
@@ -921,6 +1040,7 @@ private struct SignerView: View {
         let request = SigningRequest(engine: engine, ipa: ipa, credentials: credentials, bundleID: bundleID, output: output)
         failure = nil
         signedFile = nil
+        linkShare.stop()
         signing = true
         Task {
             defer { signing = false }
