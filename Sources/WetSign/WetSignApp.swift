@@ -2,56 +2,79 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-private let settingsWindowID = "settings"
-
 @main
 struct WetSignApp: App {
-    @Environment(\.openWindow) private var openWindow
-    private let settingsPlacement = SettingsWindowPlacement()
+    private let auxiliaryWindows = AuxiliaryWindows()
 
     var body: some Scene {
         Window("Wet Sign", id: "signer") {
             SignerView(openSettings: openSettings)
+                .keyboardFocusFeedback()
                 .preferredColorScheme(.light)
-                .background(WindowAttachment { settingsPlacement.signer = $0 })
+                .background(WindowAttachment { auxiliaryWindows.signer = $0 })
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About Wet Sign") {
+                    auxiliaryWindows.show("About Wet Sign") { AboutWetSign(close: $0) }
+                }
+            }
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…", action: openSettings)
                     .keyboardShortcut(",")
             }
         }
-
-        Window("Settings", id: settingsWindowID) {
-            SigningSettings()
-                .preferredColorScheme(.light)
-                .background(WindowAttachment { settingsPlacement.attachSettings($0) })
-        }
-        .windowStyle(.hiddenTitleBar)
-        .windowResizability(.contentSize)
     }
 
     private func openSettings() {
-        settingsPlacement.positionBeforeReopening()
-        openWindow(id: settingsWindowID)
+        auxiliaryWindows.show("Settings") { SigningSettings(close: $0) }
     }
 }
 
 @MainActor
-private final class SettingsWindowPlacement {
+private final class AuxiliaryWindows {
     weak var signer: NSWindow?
-    private weak var settings: NSWindow?
+    private var windows: [String: AuxiliaryWindow] = [:]
 
-    func attachSettings(_ window: NSWindow) {
-        settings = window
-        center(window)
+    func show<Content: View>(_ title: String, content: (@escaping () -> Void) -> Content) {
+        let window = windows[title] ?? makeWindow(title)
+        if window.isMiniaturized {
+            window.deminiaturize(nil)
+        } else if !window.isVisible {
+            let titlebarHeight = max(0, window.frame.height - window.contentLayoutRect.maxY)
+            let host = NSHostingView(rootView: content { [weak window] in window?.close() }
+                .padding(.top, titlebarHeight)
+                .background(MacWorkspaceBackground())
+                .ignoresSafeArea()
+                .keyboardFocusFeedback()
+                .preferredColorScheme(.light))
+            if #available(macOS 13.3, *) {
+                host.safeAreaRegions = []
+            }
+            window.contentView = host
+            window.setFrame(NSRect(origin: window.frame.origin, size: host.fittingSize), display: false)
+            center(window)
+        }
+        window.makeKeyAndOrderFront(nil)
     }
 
-    func positionBeforeReopening() {
-        guard let settings, !settings.isVisible else { return }
-        center(settings)
+    private func makeWindow(_ title: String) -> AuxiliaryWindow {
+        let window = AuxiliaryWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 390, height: 200),
+            styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = title
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.animationBehavior = .utilityWindow
+        window.isRestorable = false
+        window.isReleasedWhenClosed = false
+        windows[title] = window
+        return window
     }
 
     private func center(_ window: NSWindow) {
@@ -64,6 +87,12 @@ private final class SettingsWindowPlacement {
         let x = max(bounds.minX, min(signer.frame.midX - size.width / 2, bounds.maxX - size.width))
         let y = max(bounds.minY, min(signer.frame.midY - size.height / 2, bounds.maxY - size.height))
         window.setFrameOrigin(NSPoint(x: x, y: y))
+    }
+}
+
+private final class AuxiliaryWindow: NSWindow {
+    override func cancelOperation(_ sender: Any?) {
+        performClose(sender)
     }
 }
 
@@ -96,71 +125,208 @@ private struct WindowAttachment: NSViewRepresentable {
     }
 }
 
+@MainActor
+private final class AirDropPresentation: NSObject, NSSharingServiceDelegate {
+    weak var anchor: NSView?
+    private let service = NSSharingService(named: .sendViaAirDrop)
+
+    func share(_ file: URL) -> Bool {
+        let items = [file as NSURL]
+        guard let service, service.canPerform(withItems: items) else { return false }
+        service.delegate = self
+        service.perform(withItems: items)
+        return true
+    }
+
+    func anchoringView(for sharingService: NSSharingService, showRelativeTo rect: UnsafeMutablePointer<NSRect>,
+                       preferredEdge: UnsafeMutablePointer<NSRectEdge>) -> NSView? {
+        guard let anchor, anchor.window != nil else { return nil }
+        rect.pointee = anchor.bounds
+        preferredEdge.pointee = anchor.isFlipped ? .minY : .maxY
+        return anchor
+    }
+
+    func sharingService(_ sharingService: NSSharingService, sourceWindowForShareItems items: [Any],
+                        sharingContentScope: UnsafeMutablePointer<NSSharingService.SharingContentScope>) -> NSWindow? {
+        anchor?.window
+    }
+
+    func sharingService(_ sharingService: NSSharingService, transitionImageForShareItem item: Any,
+                        contentRect: UnsafeMutablePointer<NSRect>) -> NSImage? {
+        nil
+    }
+}
+
+private struct AirDropAnchor: NSViewRepresentable {
+    let presentation: AirDropPresentation
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) { presentation.anchor = view }
+}
+
 private struct SigningSettings: View {
-    @Environment(\.dismiss) private var dismiss
+    let close: () -> Void
     @AppStorage(BundleID.prefixPreferenceKey) private var prefix = ""
     @State private var draft = ""
-    @FocusState private var editingPrefix: Bool
 
     private var validPrefix: Bool { BundleID.normalizedPrefix(draft) != nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 15) {
             Text("Settings")
-                .font(.system(size: 27, design: .serif))
+                .font(.system(size: 25, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
+            prefixField
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Bundle ID Prefix").font(.system(size: 13, weight: .semibold))
-                    .accessibilityHidden(true)
-                TextField("Bundle ID Prefix", text: $draft, prompt: Text("com."))
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13, design: .monospaced))
-                    .padding(.horizontal, 10)
-                    .frame(height: 34)
-                    .background(.white.opacity(0.32), in: RoundedRectangle(cornerRadius: 4))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 4)
-                            .strokeBorder(editingPrefix ? Palette.ink.opacity(0.68) : Palette.rule)
-                            .allowsHitTesting(false)
-                    }
-                    .focused($editingPrefix)
-                Text(validPrefix ? "Added before signing when missing. Leave blank to disable."
-                                 : "Use a prefix such as com. or com.example.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(validPrefix ? Palette.muted : Palette.error)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            VStack(spacing: 12) {
-                Rectangle().fill(Palette.rule).frame(height: 1)
-                HStack(spacing: 10) {
-                    Spacer()
-                    Button("Cancel") { dismiss() }
-                        .buttonStyle(InkButtonStyle())
-                        .keyboardShortcut(.cancelAction)
-                    Button("Save", action: save)
-                        .buttonStyle(InkButtonStyle(prominent: true))
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(!validPrefix)
+            HStack(spacing: 8) {
+                Spacer()
+                Button("Cancel", action: close)
+                    .macSigningButton()
+                    .keyboardShortcut(.cancelAction)
+                Button(action: save) {
+                    Text("Save")
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 32)
                 }
+                .buttonStyle(MacGlassButtonStyle(tint: SigningTheme.ink.opacity(0.26), foreground: SigningTheme.ink))
+                .keyboardFocusRing(in: Capsule())
+                .keyboardShortcut(.defaultAction)
+                .disabled(!validPrefix)
             }
         }
-        .padding(.horizontal, 28)
-        .padding(.top, 33)
-        .padding(.bottom, 20)
-        .frame(width: 420)
-        .background(Palette.paper.ignoresSafeArea())
-        .foregroundStyle(Palette.text)
-        .tint(Palette.ink)
-        .defaultFocus($editingPrefix, true)
+        .padding(.horizontal, 24)
+        .padding(.top, 14)
+        .padding(.bottom, 19)
+        .frame(width: 444)
+        .foregroundStyle(SigningTheme.text)
+        .tint(SigningTheme.ink)
         .onAppear { draft = prefix }
+    }
+
+    private var prefixField: some View {
+        let outline = RoundedRectangle(cornerRadius: SigningTheme.controlRadius)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Bundle ID prefix")
+                .font(.subheadline.weight(.semibold))
+                .accessibilityHidden(true)
+            TextField("Bundle ID prefix", text: $draft,
+                      prompt: Text("com.example.").foregroundColor(SigningTheme.muted))
+                .textFieldStyle(.plain)
+                .font(.system(.body, design: .monospaced))
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .signingSurface(radius: SigningTheme.controlRadius, fill: SigningTheme.input)
+                .macPointerFeedback(in: outline)
+                .keyboardFocusRing(in: outline)
+                .onSubmit(save)
+            Text(validPrefix
+                 ? "Applied before signing when the Bundle ID is missing this prefix. Leave blank to turn it off."
+                 : "Use a prefix such as com. or com.example.")
+                .font(.footnote)
+                .foregroundStyle(validPrefix ? SigningTheme.muted : SigningTheme.error)
+                .lineLimit(2, reservesSpace: true)
+        }
+        .padding(16)
+        .signingSurface()
     }
 
     private func save() {
         guard validPrefix else { return }
         prefix = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        dismiss()
+        close()
+    }
+}
+
+private struct AboutWetSign: View {
+    let close: () -> Void
+    private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    private let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            HStack(spacing: 14) {
+                MacStamp(width: 76)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Wet Sign")
+                        .font(.system(size: 25, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Sign IPA files on this Mac.")
+                        .font(.subheadline)
+                        .foregroundStyle(SigningTheme.muted)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                if let version { detail("Version", value: version) }
+                if let build { detail("Build", value: build) }
+                detail("Signing engine", value: "zsign")
+            }
+            .padding(16)
+            .signingSurface()
+
+            Button(action: close) {
+                Text("Close")
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 32)
+            }
+            .buttonStyle(MacGlassButtonStyle())
+            .keyboardFocusRing(in: Capsule())
+            .keyboardShortcut(.cancelAction)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 14)
+        .padding(.bottom, 19)
+        .frame(width: 390)
+        .foregroundStyle(SigningTheme.text)
+    }
+
+    private func detail(_ title: String, value: String) -> some View {
+        HStack {
+            Text(title).fontWeight(.medium)
+            Spacer()
+            Text(value)
+                .monospacedDigit()
+                .foregroundStyle(SigningTheme.muted)
+                .textSelection(.enabled)
+        }
+        .font(.subheadline)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct MacStamp: View {
+    let width: CGFloat
+    private static let image = Bundle.main.url(forResource: "WetSignStamp", withExtension: "png")
+        .flatMap { NSImage(contentsOf: $0) }
+
+    var body: some View {
+        if let image = Self.image {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: width)
+                .accessibilityLabel("Wet Sign")
+        }
+    }
+}
+
+private struct MacWorkspaceBackground: View {
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                SigningTheme.canvas
+                RadialGradient(colors: [SigningTheme.ink.opacity(0.34), .clear],
+                               center: .topTrailing, startRadius: 8, endRadius: geometry.size.width * 0.50)
+                RadialGradient(colors: [SigningTheme.ink.opacity(0.21), .clear],
+                               center: .bottomTrailing, startRadius: 0, endRadius: geometry.size.width * 0.38)
+            }
+        }
+        .ignoresSafeArea()
     }
 }
 
@@ -187,92 +353,29 @@ private enum FileKind {
     var contentTypes: [UTType] { extensions.compactMap { UTType(filenameExtension: $0) } }
 }
 
-private enum Palette {
-    static let paper = Color(red: 246.0 / 255, green: 235.0 / 255, blue: 216.0 / 255)
-    static let text = Color(red: 0.127, green: 0.128, blue: 0.113)
-    static let muted = Color(red: 0.337, green: 0.325, blue: 0.287)
-    static let ink = Color(red: 0.122, green: 0.251, blue: 0.561)
-    static let rule = Color(red: 0.450, green: 0.439, blue: 0.390).opacity(0.38)
-    static let error = Color(red: 0.526, green: 0.191, blue: 0.149)
-}
-
-private struct InkButtonStyle: ButtonStyle {
-    var prominent = false
-    @Environment(\.isEnabled) private var isEnabled
+private struct IPAButtonStyle: ButtonStyle {
+    let selected: Bool
+    let dropTarget: Bool
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
-        let filled = prominent && isEnabled
-        let foreground = filled ? Color.white : (isEnabled ? Palette.ink : Palette.muted)
-        let background = filled ? Palette.ink.opacity(configuration.isPressed ? 0.79 : 1)
-            : Palette.ink.opacity(configuration.isPressed ? 0.10 : (prominent ? 0.06 : 0))
-        let shape = RoundedRectangle(cornerRadius: 4)
-
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .lineLimit(1)
-            .padding(.horizontal, prominent ? 16 : 8)
-            .frame(minHeight: prominent ? 39 : 30)
-            .foregroundStyle(foreground)
-            .background(background, in: shape)
+        let shape = RoundedRectangle(cornerRadius: 14)
+        return configuration.label
+            .workspaceGlass(tint: SigningTheme.ink.opacity(enabled ? 0.14 : 0.07), in: shape)
+            .overlay {
+                shape.fill(SigningTheme.ink.opacity(dropTarget ? 0.08 : 0))
+                    .overlay {
+                        shape.strokeBorder(
+                            SigningTheme.ink.opacity(dropTarget ? 0.8 : 0.30),
+                            style: StrokeStyle(lineWidth: dropTarget ? 2 : 1, dash: selected || dropTarget ? [] : [5, 4])
+                        )
+                    }
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: dropTarget)
+                    .allowsHitTesting(false)
+            }
             .contentShape(shape)
-    }
-}
-
-private struct IPABrowseControl: NSViewRepresentable {
-    let label: String
-    let enabled: Bool
-    let action: () -> Void
-
-    func makeNSView(context: Context) -> BrowseButton {
-        let button = BrowseButton()
-        button.isBordered = false
-        button.focusRingType = .none
-        button.target = button
-        button.action = #selector(BrowseButton.chooseFile)
-        return button
-    }
-
-    func updateNSView(_ button: BrowseButton, context: Context) {
-        button.isEnabled = enabled
-        button.setAccessibilityLabel(label)
-        button.choose = action
-    }
-
-    final class BrowseButton: NSButton {
-        private static let tabKeyCode: UInt16 = 48
-        private var showsTabFocus = false
-        var choose: () -> Void = {}
-
-        @objc func chooseFile() { choose() }
-
-        override func becomeFirstResponder() -> Bool {
-            guard super.becomeFirstResponder() else { return false }
-            let event = NSApp.currentEvent
-            showsTabFocus = event?.type == .keyDown && event?.keyCode == Self.tabKeyCode
-            needsDisplay = true
-            return true
-        }
-
-        override func resignFirstResponder() -> Bool {
-            guard super.resignFirstResponder() else { return false }
-            showsTabFocus = false
-            needsDisplay = true
-            return true
-        }
-
-        override func mouseDown(with event: NSEvent) {
-            showsTabFocus = false
-            needsDisplay = true
-            super.mouseDown(with: event)
-        }
-
-        override func draw(_ dirtyRect: NSRect) {
-            guard showsTabFocus else { return }
-            let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 4, yRadius: 4)
-            NSColor.keyboardFocusIndicatorColor.setStroke()
-            outline.lineWidth = 2
-            outline.stroke()
-        }
+            .macPointerFeedback(in: shape, isPressed: configuration.isPressed, scalesOnPress: false)
     }
 }
 
@@ -285,7 +388,6 @@ private struct SignerView: View {
     }
 
     private let engine = SigningRunner.bundledEngine()
-    private let stamp = Bundle.main.url(forResource: "WetSignStamp", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
     @AppStorage(BundleID.prefixPreferenceKey) private var prefix = ""
     @State private var selection: IPASelection?
     @State private var originalBundleID: String?
@@ -297,10 +399,17 @@ private struct SignerView: View {
     @State private var keychainFailure: String?
     @State private var confirmingForget = false
     @State private var signing = false
+    @State private var choosingFile = false
     @State private var dropTarget = false
     @State private var signedFile: URL?
+    @State private var airDrop = AirDropPresentation()
     @State private var shareFailure: String?
     @State private var failure: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.keyboardFocusVisible) private var keyboardFocusVisible
+    @FocusState private var focusedField: Field?
+
+    private enum Field { case bundleID, password }
 
     private var ipa: URL? { selection?.url }
 
@@ -310,25 +419,18 @@ private struct SignerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 24) {
-                masthead.frame(width: 150, alignment: .leading)
-                form
-                    .padding(.leading, 24)
-                    .overlay(alignment: .leading) {
-                        Rectangle().fill(Palette.rule).frame(width: 1)
-                    }
+            header
+                .foregroundStyle(SigningTheme.text)
+            ViewThatFits(in: .vertical) {
+                signingPanels.fixedSize(horizontal: false, vertical: true)
+                ScrollView { signingPanels }
             }
-            .frame(maxWidth: 800)
-            .padding(.horizontal, 34)
-            .padding(.top, 27)
-            .frame(maxWidth: .infinity)
-            Spacer(minLength: 0)
+            .frame(maxHeight: .infinity, alignment: .top)
             footer
         }
-        .frame(width: 722, height: 512)
-        .background(Palette.paper.ignoresSafeArea())
-        .foregroundStyle(Palette.text)
-        .tint(Palette.ink)
+        .frame(width: 816, height: 470)
+        .background(MacWorkspaceBackground())
+        .tint(SigningTheme.ink)
         .task { await restoreCredentials() }
         .task(id: selection?.id) { await loadBundleID() }
         .alert("Remove saved signing credentials?", isPresented: $confirmingForget) {
@@ -337,116 +439,97 @@ private struct SignerView: View {
         } message: {
             Text("Wet Sign will remove the certificate, provisioning profile, and password from Keychain.")
         }
-        .alert("AirDrop", isPresented: Binding(get: { shareFailure != nil }, set: { if !$0 { shareFailure = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(shareFailure ?? "")
-        }
     }
 
-    private var masthead: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            if let stamp {
-                Image(nsImage: stamp)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFit()
-                    .frame(width: 111)
-                    .accessibilityHidden(true)
-            }
-            Text("Files stay on this Mac.")
-                .font(.system(size: 12))
-                .foregroundStyle(Palette.muted)
-                .fixedSize(horizontal: false, vertical: true)
+    private var signingPanels: some View {
+        HStack(alignment: .top, spacing: 16) {
+            packagePanel.frame(width: 328)
+            credentialsPanel
+        }
+        .foregroundStyle(SigningTheme.text)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 12)
+    }
+
+    private var header: some View {
+        HStack(spacing: 14) {
+            MacStamp(width: 66)
+            Text("Sign an IPA")
+                .font(.system(size: 29, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
             Button(action: openSettings) {
                 Label("Settings", systemImage: "gearshape")
+                    .labelStyle(.iconOnly)
+                    .frame(width: 40, height: 40)
             }
-            .buttonStyle(InkButtonStyle())
-            .padding(.leading, -8)
+            .buttonStyle(MacGlassButtonStyle())
+            .keyboardFocusRing(in: Circle())
+            .help("Bundle ID prefix settings")
         }
+        .padding(.horizontal, 24)
+        .padding(.top, 14)
+        .padding(.bottom, 7)
     }
 
-    private var form: some View {
-        VStack(alignment: .leading, spacing: 21) {
-            VStack(alignment: .leading, spacing: 9) {
-                sectionTitle("IPA file")
-                ipaPicker
-                bundleIDField
-            }
-            VStack(alignment: .leading, spacing: 9) {
-                sectionTitle("Signing credentials")
-                credentialFields
-                keychainActions
-            }
+    private var packagePanel: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            panelTitle("App file")
+            ipaPicker
+            bundleIDField
         }
+        .padding(18)
+        .frame(minHeight: 280, alignment: .topLeading)
+        .signingSurface()
     }
 
-    private func sectionTitle(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 19, weight: .semibold, design: .serif))
+    private var credentialsPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            panelTitle("Signing credentials")
+            VStack(spacing: 0) {
+                fileRow(.certificate, file: credentials.certificate, symbol: "key")
+                rule.padding(.leading, 46)
+                fileRow(.profile, file: credentials.profile, symbol: "checkmark.shield")
+            }
+            .disabled(signing || keychainBusy)
+            passwordField
+            keychainActions
+        }
+        .padding(18)
+        .frame(minHeight: 280, alignment: .topLeading)
+        .signingSurface()
+    }
+
+    private func panelTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 17, weight: .semibold))
             .accessibilityAddTraits(.isHeader)
     }
 
     private var ipaPicker: some View {
-        HStack(spacing: 11) {
-            Image(systemName: ipa == nil ? "arrow.down.to.line" : "doc.zipper")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(Palette.ink)
-                .frame(width: 17)
-            Text(ipa?.lastPathComponent ?? "Drop an IPA here")
-                .font(.system(size: 13, weight: ipa == nil ? .regular : .medium))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text(ipa == nil ? "Browse…" : "Replace…")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Palette.ink)
-                .fixedSize()
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 51)
-        .background(dropTarget ? Palette.ink.opacity(0.10) : .white.opacity(0.23), in: RoundedRectangle(cornerRadius: 4))
-        .overlay {
-            RoundedRectangle(cornerRadius: 4).strokeBorder(
-                Palette.ink.opacity(dropTarget ? 0.90 : 0.48),
-                style: StrokeStyle(lineWidth: 1, dash: ipa == nil ? [3, 3] : [])
-            )
-        }
-        .accessibilityHidden(true)
-        .overlay {
-            IPABrowseControl(label: ipa.map { "Replace IPA, currently \($0.lastPathComponent)" } ?? "Choose an IPA file",
-                             enabled: !signing) {
-                chooseFile(.ipa)
+        Button { chooseFile(.ipa) } label: {
+            VStack(spacing: 7) {
+                SigningGlyph(symbol: ipa == nil ? "doc.badge.plus" : "doc.zipper", size: 44,
+                             fill: SigningTheme.surface)
+                Text(ipa?.lastPathComponent ?? "Drop an IPA here")
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity)
+                Label(ipa == nil ? "Browse files" : "Replace IPA", systemImage: "folder")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SigningTheme.ink)
             }
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 127)
         }
+        .buttonStyle(IPAButtonStyle(selected: ipa != nil, dropTarget: dropTarget))
+        .keyboardFocusRing(in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityLabel(ipa.map { "Replace IPA, currently \($0.lastPathComponent)" } ?? "Choose an IPA file")
+        .keyboardShortcut("o", modifiers: .command)
+        .disabled(signing)
         .help(ipa?.path ?? "Choose an IPA file")
         .onDrop(of: [.fileURL], isTargeted: $dropTarget, perform: acceptDrop)
-        .animation(.easeOut(duration: 0.15), value: dropTarget)
-    }
-
-    private var credentialFields: some View {
-        VStack(spacing: 0) {
-            rule
-            fileRow(.certificate, file: credentials.certificate)
-            rule
-            fileRow(.profile, file: credentials.profile)
-            rule
-            HStack(spacing: 10) {
-                fieldLabel("Password")
-                SecureField("If required by the certificate", text: $credentials.password)
-                    .textFieldStyle(.plain)
-                    .padding(.horizontal, 8)
-                    .frame(height: 29)
-                    .background(.white.opacity(0.32), in: RoundedRectangle(cornerRadius: 4))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 4).strokeBorder(Palette.rule).allowsHitTesting(false)
-                    }
-                    .accessibilityLabel("Certificate password")
-            }
-            .frame(minHeight: 46)
-            rule
-        }
-        .disabled(signing || keychainBusy)
     }
 
     private var bundleIDField: some View {
@@ -454,176 +537,250 @@ private struct SignerView: View {
         let addedPrefix = resolution?.addedPrefix
         let placeholder = readingBundleID ? "Reading Bundle ID…" : (originalBundleID ?? "Keep original")
 
-        return HStack(spacing: 10) {
-            HStack(spacing: 6) {
-                Text("Bundle ID").font(.system(size: 13, weight: .medium))
-                if addedPrefix != nil {
-                    Text("Prefix added").font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Palette.ink)
-                }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Bundle ID")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(addedPrefix == nil ? "Optional" : "Prefix applied")
+                    .font(.caption)
+                    .foregroundStyle(addedPrefix == nil ? SigningTheme.muted : SigningTheme.ink)
             }
-            .frame(width: 137, alignment: .leading)
+            .accessibilityHidden(true)
             HStack(spacing: 0) {
                 if let addedPrefix {
-                    Text(addedPrefix).fontWeight(.semibold)
-                        .foregroundStyle(Palette.ink)
+                    Text(addedPrefix)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(SigningTheme.ink)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .accessibilityHidden(true)
                 }
-                TextField(placeholder, text: $bundleIDText)
+                TextField("Bundle ID override", text: $bundleIDText,
+                          prompt: Text(placeholder).foregroundColor(SigningTheme.muted))
                     .textFieldStyle(.plain)
+                    .focused($focusedField, equals: .bundleID)
                     .accessibilityLabel("Bundle ID override")
-                    .accessibilityHint(addedPrefix.map { "Automatically starts with \($0)" } ?? "")
+                    .accessibilityHint(addedPrefix.map { "Automatically starts with \($0)" } ?? "Optional")
             }
-            .font(.system(size: 13, design: .monospaced))
-            .padding(.horizontal, 8)
-            .frame(height: 29)
-            .background(.white.opacity(0.32), in: RoundedRectangle(cornerRadius: 4))
-            .overlay {
-                RoundedRectangle(cornerRadius: 4).strokeBorder(Palette.rule).allowsHitTesting(false)
-            }
+            .font(.system(.subheadline, design: .monospaced))
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .background(fieldBackground(.bundleID))
+            .macPointerFeedback(in: RoundedRectangle(cornerRadius: SigningTheme.controlRadius))
             .help(resolution?.override?.value ?? "Enter a Bundle ID covered by your provisioning profile.")
         }
         .disabled(ipa == nil || signing || readingBundleID)
     }
 
+    private var passwordField: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Certificate password")
+                .font(.subheadline.weight(.semibold))
+                .accessibilityHidden(true)
+            SecureField("Certificate password", text: $credentials.password,
+                        prompt: Text("If required by the certificate").foregroundColor(SigningTheme.muted))
+                .textFieldStyle(.plain)
+                .font(.subheadline)
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .background(fieldBackground(.password))
+                .macPointerFeedback(in: RoundedRectangle(cornerRadius: SigningTheme.controlRadius))
+                .focused($focusedField, equals: .password)
+                .accessibilityLabel("Certificate password")
+        }
+        .disabled(signing || keychainBusy)
+    }
+
+    private func fieldBackground(_ field: Field) -> some View {
+        let shape = RoundedRectangle(cornerRadius: SigningTheme.controlRadius)
+        return shape.fill(SigningTheme.input)
+            .overlay {
+                shape.strokeBorder(
+                    focusedField == field && keyboardFocusVisible ? SigningTheme.ink : SigningTheme.line
+                )
+                    .allowsHitTesting(false)
+            }
+    }
+
     private var keychainActions: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 7) {
             if keychainBusy {
                 ProgressView().controlSize(.small)
                     .accessibilityLabel("Accessing Keychain")
-            } else if let savedCredentials, savedCredentials == credentials {
-                Label("Saved in Keychain", systemImage: "lock")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Palette.muted)
+            } else if savedCredentials == credentials {
+                Label("Saved in Keychain", systemImage: "lock.fill")
+                    .font(.footnote)
+                    .foregroundStyle(SigningTheme.muted)
             }
-            Spacer()
+            Spacer(minLength: 0)
             if savedCredentials != nil || keychainFailure != nil {
                 Button("Forget…") { confirmingForget = true }
-                    .buttonStyle(InkButtonStyle())
+                    .macSigningButton(appearance: .quiet, destructive: true)
                     .help("Remove Wet Sign’s saved credentials from Keychain")
             }
             if savedCredentials != credentials {
                 Button("Save to Keychain", action: saveCredentials)
-                    .buttonStyle(InkButtonStyle())
+                    .macSigningButton(appearance: .quiet)
                     .disabled(!credentials.isComplete)
             }
         }
+        .frame(minHeight: 32)
         .disabled(keychainBusy || signing)
     }
 
     private var rule: some View {
-        Rectangle().fill(Palette.rule).frame(height: 1)
+        Rectangle().fill(SigningTheme.line).frame(height: 1).accessibilityHidden(true)
     }
 
-    private func fieldLabel(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 13, weight: .medium))
-            .frame(width: 137, alignment: .leading)
-    }
-
-    private func fileRow(_ kind: FileKind, file: CredentialFile?) -> some View {
+    private func fileRow(_ kind: FileKind, file: CredentialFile?, symbol: String) -> some View {
         HStack(spacing: 10) {
-            fieldLabel(kind.title)
-            Text(file?.name ?? kind.formats)
-                .font(.system(size: 12))
-                .foregroundStyle(file == nil ? Palette.muted : Palette.text)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            SigningGlyph(symbol: symbol, size: 36)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(kind.title).font(.subheadline.weight(.semibold))
+                Text(file?.name ?? kind.formats)
+                    .font(.footnote)
+                    .foregroundStyle(SigningTheme.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
             Button(file == nil ? "Browse…" : "Replace…") { chooseFile(kind) }
-                .buttonStyle(InkButtonStyle())
+                .macSigningButton()
                 .accessibilityLabel("\(file == nil ? "Choose" : "Replace") \(kind.title.lowercased())")
         }
-        .frame(minHeight: 46)
+        .frame(minHeight: 51)
         .help(file?.name ?? kind.formats)
     }
 
-    @ViewBuilder private var feedback: some View {
-        let signingIssue = failure ?? (engine == nil ? "Signing tool unavailable. Open the assembled Wet Sign.app bundle." : nil)
-        let issues = [signingIssue, keychainFailure].compactMap { $0 }
-        if !issues.isEmpty {
-            notice(issues.joined(separator: "\n"))
-        } else {
-            Spacer(minLength: 0)
-        }
-    }
-
-    private func notice(_ detail: String) -> some View {
-        Text(detail)
-            .font(.system(size: 12))
-            .foregroundStyle(Palette.error)
-            .lineLimit(2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
-            .padding(.horizontal, 10)
-            .background(Palette.error.opacity(0.05))
-            .overlay(alignment: .leading) { Rectangle().fill(Palette.error).frame(width: 2) }
-            .help(detail)
-    }
-
     private var footer: some View {
-        VStack(spacing: 0) {
-            rule
-            if let signedFile {
-                resultRow(signedFile)
-                rule
+        let signingIssue = failure ?? (engine == nil ? "Signing tool unavailable. Open the assembled Wet Sign.app bundle." : nil)
+
+        return VStack(spacing: 10) {
+            if let signingIssue {
+                SigningNotice(message: signingIssue, isError: true)
+                    .lineLimit(3)
+                    .help(signingIssue)
             }
-            HStack(spacing: 10) {
-                feedback
-                if canSign {
-                    Text("⌘↩")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.muted)
-                        .accessibilityHidden(true)
-                }
-                Button(action: sign) {
-                    HStack(spacing: 8) {
-                        if signing { ProgressView().controlSize(.small) }
-                        Text(signing ? "Signing…" : "Sign & Save…")
-                    }
-                }
-                .buttonStyle(InkButtonStyle(prominent: true))
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!canSign)
+            if let keychainFailure {
+                SigningNotice(message: keychainFailure, isError: true)
+                    .lineLimit(3)
+                    .help(keychainFailure)
             }
-            .padding(.vertical, 13)
+            HStack(spacing: 12) {
+                footerStatus
+                signButton
+            }
         }
-        .frame(maxWidth: 800)
-        .padding(.horizontal, 34)
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 13)
+    }
+
+    private var footerStatus: some View {
+        let appearance: AnyTransition = reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .bottomLeading))
+        let animation: Animation = signedFile == nil || reduceMotion
+            ? .easeInOut(duration: 0.15)
+            : .spring(response: 0.32, dampingFraction: 1)
+
+        return Label(readiness, systemImage: canSign ? "checkmark.circle" : "info.circle")
+            .font(.subheadline)
+            .foregroundStyle(canSign ? SigningTheme.success : SigningTheme.muted)
+            .padding(.horizontal, 13)
+            .frame(minHeight: 38)
+            .workspaceGlass()
+            .opacity(signedFile == nil ? 1 : 0)
+            .accessibilityHidden(signedFile != nil)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottomLeading) {
+                if let signedFile {
+                    resultRow(signedFile)
+                        .transition(.asymmetric(insertion: appearance, removal: .opacity))
+                }
+            }
+            .animation(animation, value: signedFile)
+    }
+
+    private var signButton: some View {
+        Button(action: sign) {
+            HStack(spacing: 8) {
+                if signing {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                } else {
+                    Image(systemName: "signature").accessibilityHidden(true)
+                }
+                Text(signing ? "Signing…" : "Sign & Save…")
+            }
+            .padding(.horizontal, 15)
+            .frame(minWidth: 174, minHeight: 38)
+        }
+        .buttonStyle(MacGlassButtonStyle(tint: SigningTheme.ink.opacity(0.26), foreground: SigningTheme.ink))
+        .keyboardFocusRing(in: Capsule())
+        .keyboardShortcut(.return, modifiers: .command)
+        .disabled(!canSign)
+    }
+
+    private var readiness: String {
+        if signing { return "Signing on this Mac" }
+        if engine == nil { return "Signing unavailable" }
+        if keychainBusy { return "Accessing Keychain…" }
+        if ipa == nil { return "Choose an IPA to begin" }
+        if readingBundleID { return "Reading app information…" }
+        if !credentials.isComplete {
+            return signedFile == nil ? "Add a certificate and provisioning profile" : "Add credentials to sign another IPA"
+        }
+        return "Ready to sign on this Mac"
     }
 
     private func resultRow(_ file: URL) -> some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 10) {
-                Image(systemName: "doc.zipper")
-                    .font(.system(size: 21))
-                    .foregroundStyle(Palette.ink)
-                    .accessibilityHidden(true)
+        HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                SigningGlyph(symbol: "checkmark", size: 32, foreground: SigningTheme.success, fill: SigningTheme.surface)
                 VStack(alignment: .leading, spacing: 3) {
+                    Text("Signed IPA")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SigningTheme.success)
                     Text(file.lastPathComponent)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.footnote)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Text("Signed IPA")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Palette.muted)
                 }
-                Spacer(minLength: 0)
+                .accessibilityElement(children: .combine)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .help("Drag the signed IPA to another app or folder.")
+            .macPointerFeedback(in: RoundedRectangle(cornerRadius: SigningTheme.controlRadius))
+            .help("\(file.lastPathComponent)\nDrag the signed IPA to another app or folder.")
             .onDrag { NSItemProvider(object: file as NSURL) }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
-                .buttonStyle(InkButtonStyle())
+                .macSigningButton()
+                .fixedSize(horizontal: true, vertical: false)
             Button { shareViaAirDrop(file) } label: {
                 Label("AirDrop…", systemImage: "airdrop")
             }
-            .buttonStyle(InkButtonStyle())
+            .macSigningButton()
+            .fixedSize(horizontal: true, vertical: false)
+            .background { AirDropAnchor(presentation: airDrop).allowsHitTesting(false) }
+            .popover(isPresented: Binding(get: { shareFailure != nil }, set: { if !$0 { shareFailure = nil } }),
+                     arrowEdge: .bottom) {
+                Text(shareFailure ?? "")
+                    .padding(14)
+                    .frame(maxWidth: 280, alignment: .leading)
+            }
+            Button {
+                shareFailure = nil
+                signedFile = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 16)
+            }
+            .macSigningButton(appearance: .quiet)
+            .accessibilityLabel("Dismiss signed IPA notification")
+            .help("Dismiss")
         }
-        .padding(.vertical, 8)
+        .padding(8)
+        .workspaceGlass(tint: SigningTheme.success.opacity(0.20), in: RoundedRectangle(cornerRadius: 14))
     }
 
     private func shareViaAirDrop(_ file: URL) {
@@ -631,12 +788,9 @@ private struct SignerView: View {
             shareFailure = "The signed IPA was moved or is no longer accessible."
             return
         }
-        let items = [file as NSURL]
-        guard let service = NSSharingService(named: .sendViaAirDrop), service.canPerform(withItems: items) else {
+        if !airDrop.share(file) {
             shareFailure = "AirDrop is currently unavailable. You can still find the signed IPA in Finder."
-            return
         }
-        service.perform(withItems: items)
     }
 
     private func restoreCredentials() async {
@@ -687,11 +841,16 @@ private struct SignerView: View {
     }
 
     private func chooseFile(_ kind: FileKind) {
-        let panel = NSOpenPanel()
-        panel.title = "Choose \(kind.title)"
-        panel.prompt = "Choose"
-        panel.allowedContentTypes = kind.contentTypes
-        if panel.runModal() == .OK, let url = panel.url { select(url, as: kind) }
+        guard !signing, !choosingFile else { return }
+        choosingFile = true
+        Task { @MainActor in
+            defer { choosingFile = false }
+            let panel = NSOpenPanel()
+            panel.title = "Choose \(kind.title)"
+            panel.prompt = "Choose"
+            panel.allowedContentTypes = kind.contentTypes
+            if panel.runModal() == .OK, let url = panel.url { select(url, as: kind) }
+        }
     }
 
     private func select(_ url: URL, as kind: FileKind) {
@@ -704,10 +863,14 @@ private struct SignerView: View {
         }
         switch kind {
         case .ipa:
-            selection = IPASelection(url: url)
-            originalBundleID = nil
-            bundleIDText = ""
-            readingBundleID = true
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                selection = IPASelection(url: url)
+                originalBundleID = nil
+                bundleIDText = ""
+                readingBundleID = true
+            }
         case .certificate, .profile:
             guard let contents = try? Data(contentsOf: url), !contents.isEmpty else {
                 failure = "Could not read \(url.lastPathComponent)."
@@ -745,7 +908,7 @@ private struct SignerView: View {
     }
 
     private func sign() {
-        guard canSign, let engine, let ipa else { return }
+        guard !choosingFile, canSign, let engine, let ipa else { return }
         let bundleID: BundleID?
         do {
             bundleID = try BundleID.signingOverride(entered: bundleIDText, original: originalBundleID, prefix: prefix)

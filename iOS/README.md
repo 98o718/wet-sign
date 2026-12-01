@@ -2,8 +2,8 @@
 
 Wet Sign for iOS is a separate native app for iPhone and iPad running iOS 16 or later. It signs IPA files on the device using the embedded zsign library.
 
-1. Tap the gear icon to open **Settings**. Choose a `.p12` or `.pfx` file and a `.mobileprovision` file, then enter the password if required. Tap **Save** to store the credentials in Keychain.
-2. Tap **Choose IPA…**, edit the prefilled **Bundle ID** if needed, then tap **Sign IPA**. If you set a **Bundle ID Prefix** in **Settings**, Wet Sign adds it before signing if the ID doesn't already begin with it. The provisioning profile must cover the final bundle ID. For archives with executable app extensions, this version uses one matching wildcard provisioning profile.
+1. Tap **Choose IPA** and select an app file. Open **Bundle ID** to edit the prefilled identifier if needed.
+2. Tap **Set Up Signing** if credentials are missing. Choose a `.p12` or `.pfx` file and a `.mobileprovision` file, then enter the password if required. Tap **Save Credentials** to store them in Keychain, then tap **Sign IPA**. If you set a **Bundle ID prefix** in **Settings**, Wet Sign adds it before signing if the ID doesn't already begin with it. The provisioning profile must cover the final bundle ID. For archives with executable app extensions, this version uses one matching wildcard provisioning profile.
 3. Tap **Install** and confirm the iOS prompt, or tap **Share IPA**. Signed files are also available in **Files → On My iPhone → Wet Sign → Signed**.
 
 **Install** uses the same approach as [ForgeSign](https://github.com/Mesutcydev/ForgeSign-iOS). The HTTPS service `api.palera.in` receives the app name, version, bundle ID, and a temporary URL on `127.0.0.1` to generate the installation manifest. The iOS installer downloads the IPA from that local URL. If the system prompt doesn't open directly, Wet Sign shows an **Open the iOS installer** link in Safari. After confirming the prompt, return to Wet Sign and wait for the transfer to finish.

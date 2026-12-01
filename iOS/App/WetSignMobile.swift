@@ -9,9 +9,6 @@ struct WetSignMobile: App {
     }
 }
 
-private let ink = Color(red: 0.122, green: 0.251, blue: 0.561)
-private let paper = Color(red: 246.0 / 255, green: 235.0 / 255, blue: 216.0 / 255)
-
 private enum SignSheet: Identifiable {
     case ipa, settings
     var id: Self { self }
@@ -26,235 +23,356 @@ private struct SignScreen: View {
     @State private var sheet: SignSheet?
     @State private var editBundleID = false
     @FocusState private var editingIdentifier: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private enum ScrollTarget { case feedback, result }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                header
+        GeometryReader { geometry in
+            let wide = geometry.size.width >= 690 && !typeSize.isAccessibilitySize
+            ScrollViewReader { scroll in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-                        ipaFields
-
-                        if let result = model.result { resultView(result) }
-                        if let error = model.error { Text(error).font(.footnote).foregroundStyle(.red) }
-                        if let message = model.keychainStatus { Text(message).font(.footnote).foregroundStyle(.secondary) }
-                        if let busy = model.busy, model.ipa == nil {
-                            progressLabel(busy).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 22)
-                    .frame(maxWidth: 510)
-                    .frame(maxWidth: .infinity)
+                    workspace(wide: wide)
+                        .foregroundStyle(SigningTheme.text)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 10)
+                        .padding(.bottom, 24)
+                        .frame(maxWidth: 850)
+                        .frame(maxWidth: .infinity)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                if model.ipa != nil { actionBar }
+                .onChange(of: model.result?.url) { result in
+                    guard result != nil else { return }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                        scroll.scrollTo(ScrollTarget.result, anchor: .bottom)
+                    }
+                }
+                .onChange(of: model.error) { error in
+                    guard error != nil else { return }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                        scroll.scrollTo(ScrollTarget.feedback, anchor: .top)
+                    }
+                }
+                .mobileActionBar {
+                    if model.ipa != nil { actionBar(wide: wide) }
+                }
             }
-            .background(paper.ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
         }
+        .background(SigningTheme.canvas.ignoresSafeArea())
         .preferredColorScheme(.light)
-        .tint(ink)
+        .tint(SigningTheme.ink)
         .task { await model.load() }
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .ipa:
                 SigningFilePicker { url in Task { await model.importIPA(url) } }
             case .settings:
-                SigningSettings(model: model).tint(ink)
+                SigningSettings(model: model).tint(SigningTheme.ink)
             }
         }
     }
 
-    private var header: some View {
-        HStack {
+    private var workspaceHeader: some View {
+        HStack(spacing: 12) {
             if let stamp = Self.stamp {
-                Image(uiImage: stamp).resizable().scaledToFit().frame(width: 88)
+                Image(uiImage: stamp)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 69, height: 51)
                     .accessibilityLabel("Wet Sign")
-            } else {
-                Text("Wet Sign").font(.system(.title2, design: .serif, weight: .bold)).italic().foregroundStyle(ink)
             }
-            Spacer()
-            Button {
-                editingIdentifier = false
-                sheet = .settings
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(.title3.weight(.semibold))
+            Spacer(minLength: 0)
+            Button(action: openSettings) {
+                Label("Settings", systemImage: "gearshape")
+                    .labelStyle(.iconOnly)
+                    .font(.title3.weight(.medium))
                     .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Settings")
+            .buttonStyle(MobileGlassButtonStyle(shape: Capsule()))
             .disabled(model.locked)
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 6)
-        .frame(maxWidth: 510)
-        .frame(maxWidth: .infinity)
-        .overlay(alignment: .bottom) { Divider() }
     }
 
-    private var ipaFields: some View {
-        let resolution = model.ipa.flatMap {
-            try? BundleID.signingResolution(entered: model.bundleID, original: $0.bundleID, prefix: prefix)
-        }
-        let addedPrefix = resolution?.addedPrefix
+    private func workspace(wide: Bool) -> some View {
+        let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
 
-        return VStack(alignment: .leading, spacing: 11) {
-            Text("App file").font(.headline).accessibilityAddTraits(.isHeader)
+        return VStack(alignment: .leading, spacing: 16) {
+            workspaceHeader
+            feedback.id(ScrollTarget.feedback)
+            layout {
+                packagePanel
+                    .frame(maxWidth: .infinity)
+                setupPanel
+                    .frame(maxWidth: wide ? 300 : .infinity)
+            }
+            if let result = model.result { resultPanel(result, wide: wide).id(ScrollTarget.result) }
+            if let status = model.installStatus {
+                SigningNotice(message: status)
+            } else {
+                Label("Signing happens on this device.", systemImage: "lock")
+                    .font(.footnote)
+                    .foregroundStyle(SigningTheme.muted)
+            }
+        }
+    }
+
+    @ViewBuilder private var feedback: some View {
+        if let error = model.error {
+            SigningNotice(message: error, isError: true)
+        }
+    }
+
+    private var packagePanel: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            sectionTitle("App file")
             Button {
                 editingIdentifier = false
                 sheet = .ipa
             } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: model.ipa == nil ? "doc.badge.plus" : "doc.zipper")
-                        .font(.title2)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(model.ipa?.url.lastPathComponent ?? "Choose IPA…")
-                            .font(.body.weight(.semibold))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        if let ipa = model.ipa, let resolution {
-                            bundleIDPreview(resolution.override?.value ?? ipa.bundleID, addedPrefix: addedPrefix)
+                fileTile
+            }
+            .buttonStyle(MobileGlassButtonStyle(shape: RoundedRectangle(cornerRadius: 13), tint: SigningTheme.ink.opacity(0.14)))
+            .accessibilityLabel(model.ipa.map { "Replace IPA, currently \($0.url.lastPathComponent)" } ?? "Choose IPA")
+            .accessibilityValue(model.ipa == nil ? (model.busy ?? "") : "")
+            .disabled(model.locked)
+
+            bundleIDPanel
+                .disabled(model.ipa == nil || model.locked)
+        }
+        .padding(16)
+        .signingSurface()
+    }
+
+    private var fileTile: some View {
+        let ipa = model.ipa
+        let busy = ipa == nil ? model.busy : nil
+
+        return HStack(spacing: 11) {
+            SigningGlyph(symbol: ipa == nil ? "doc.badge.plus" : "doc.zipper", size: 42, fill: SigningTheme.surface)
+                .opacity(busy == nil ? 1 : 0)
+                .overlay {
+                    if busy != nil {
+                        ProgressView().controlSize(.small).accessibilityHidden(true)
+                    }
+                }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(ipa?.url.lastPathComponent ?? "Choose IPA")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(busy ?? (ipa == nil ? "Browse the Files app" : "Replace IPA"))
+                    .font(.footnote)
+                    .foregroundStyle(SigningTheme.muted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .accessibilityHidden(true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var bundleIDPanel: some View {
+        let original = model.ipa?.bundleID
+        let resolution = try? BundleID.signingResolution(entered: model.bundleID, original: original, prefix: prefix)
+        let identifier = resolution?.override?.value ?? model.bundleID
+        let addedPrefix = resolution?.addedPrefix
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Button {
+                if editBundleID { editingIdentifier = false }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { editBundleID.toggle() }
+            } label: {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Bundle ID")
+                            .font(.subheadline.weight(.semibold))
+                        if !editBundleID {
+                            Text(identifier.isEmpty ? (original ?? "Keep original") : identifier)
                                 .font(.footnote.monospaced())
-                                .lineLimit(1).truncationMode(.middle)
+                                .foregroundStyle(SigningTheme.muted)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                         }
                     }
                     Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                    Image(systemName: editBundleID ? "chevron.up" : "chevron.down")
+                        .font(.footnote.weight(.semibold))
+                        .accessibilityHidden(true)
                 }
-                .padding(15)
-                .frame(minHeight: 57)
-                .background(.white.opacity(0.33), in: RoundedRectangle(cornerRadius: 8))
-                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(ink.opacity(0.24)) }
-                .contentShape(Rectangle())
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(minHeight: 48)
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(ink)
-            .disabled(model.locked)
+            .buttonStyle(MobileGlassButtonStyle(shape: RoundedRectangle(cornerRadius: 13)))
+            .accessibilityHint(editBundleID ? "Collapse Bundle ID editor" : "Expand Bundle ID editor")
 
-            if let ipa = model.ipa {
-                DisclosureGroup(isExpanded: $editBundleID) {
-                    HStack(spacing: 0) {
-                        if let addedPrefix {
-                            Text(addedPrefix).fontWeight(.semibold).foregroundStyle(ink)
-                                .lineLimit(1).truncationMode(.middle)
-                                .accessibilityHidden(true)
-                        }
-                        TextField("Bundle ID", text: $model.bundleID, prompt: Text(ipa.bundleID))
-                            .keyboardType(.asciiCapable)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .textFieldStyle(.plain)
-                            .focused($editingIdentifier)
-                            .accessibilityHint(addedPrefix.map { "Automatically starts with \($0)" } ?? "")
+            if editBundleID, let original {
+                HStack(spacing: 0) {
+                    if let addedPrefix {
+                        Text(addedPrefix)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(SigningTheme.ink)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .accessibilityHidden(true)
                     }
-                    .font(.body.monospaced())
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 8)
-                    .background(.white.opacity(0.50), in: RoundedRectangle(cornerRadius: 6))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 6).strokeBorder(ink.opacity(0.22)).allowsHitTesting(false)
-                    }
-                    .padding(.top, 6)
-                } label: {
-                    HStack(spacing: 8) {
-                        Text("Bundle ID")
-                        if addedPrefix != nil {
-                            Text("Prefix added").font(.caption.weight(.semibold)).foregroundStyle(ink)
-                        }
-                    }
+                    TextField("Bundle ID", text: $model.bundleID,
+                              prompt: Text(original).foregroundColor(SigningTheme.muted))
+                        .keyboardType(.asciiCapable)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .textFieldStyle(.plain)
+                        .focused($editingIdentifier)
+                        .submitLabel(.done)
+                        .onSubmit { editingIdentifier = false }
+                        .frame(minWidth: 74)
+                        .accessibilityLabel("Bundle ID")
+                        .accessibilityHint(addedPrefix.map { "Automatically starts with \($0)" } ?? "")
                 }
-                .font(.subheadline)
-                .disabled(model.locked)
+                .font(.body.monospaced())
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(minHeight: 48)
+                .signingSurface(radius: SigningTheme.controlRadius, fill: SigningTheme.input)
+                if addedPrefix != nil {
+                    Text("Prefix applied")
+                        .font(.footnote)
+                        .foregroundStyle(SigningTheme.ink)
+                }
             }
         }
     }
 
-    private func bundleIDPreview(_ identifier: String, addedPrefix: String?) -> Text {
-        guard let addedPrefix else { return Text(identifier).foregroundColor(.secondary) }
-        let prefixText = Text(addedPrefix).fontWeight(.semibold).foregroundColor(ink)
-        let remainder = Text(identifier.dropFirst(addedPrefix.count)).foregroundColor(.secondary)
-        return Text("\(prefixText)\(remainder)")
-    }
-
-    private func resultView(_ ipa: MobileIPA) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Divider()
-            HStack {
-                Label("Signed IPA", systemImage: "checkmark.seal").font(.headline)
-                Spacer()
-                if model.installing {
-                    Button("Cancel") { model.stopInstall() }
-                        .buttonStyle(.borderless)
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minHeight: 44)
-                        .accessibilityLabel("Cancel transfer")
-                }
+    private var setupPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("Signing setup")
+            if let message = model.keychainStatus {
+                SigningNotice(message: message, isError: true)
             }
-            .frame(minHeight: 44)
-            Text(ipa.url.lastPathComponent).font(.subheadline).foregroundStyle(.secondary)
-            if let status = model.installStatus {
-                Text(status).font(.footnote).foregroundStyle(.secondary).padding(.top, 4)
+            VStack(alignment: .leading, spacing: 7) {
+                credentialStatus("Certificate", file: model.credentials.certificate)
+                credentialStatus("Provisioning profile", file: model.credentials.profile)
             }
-        }
-    }
-
-    private var actionBar: some View {
-        VStack(spacing: 8) {
-            Divider()
-            if let result = model.result {
-                HStack {
-                    ShareLink(item: result.url, preview: SharePreview(result.url.lastPathComponent)) {
-                        Label("Share IPA", systemImage: "square.and.arrow.up")
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    Spacer()
-                    Button {
-                        editingIdentifier = false
-                        Task { await model.sign() }
-                    } label: {
-                        Text("Sign Again").frame(minHeight: 44).contentShape(Rectangle())
-                    }
-                    .disabled(model.locked || !model.credentials.isComplete)
-                }
-                .buttonStyle(.borderless)
-                .font(.subheadline.weight(.semibold))
+            Button(action: openSettings) {
+                Label(
+                    model.credentials.isComplete ? "Manage credentials" : "Add credentials",
+                    systemImage: "key"
+                )
+                .frame(maxWidth: .infinity)
             }
-            Button(action: runPrimaryAction) {
-                Group {
-                    if let busy = model.busy {
-                        progressLabel(busy)
-                    } else if model.installing {
-                        progressLabel("Installing…")
-                    } else if model.result != nil {
-                        Text("Install")
-                    } else {
-                        Text(model.credentials.isComplete ? "Sign IPA" : "Set Up Signing")
-                    }
-                }
-                .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 30)
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.roundedRectangle(radius: 12))
-            .controlSize(.large)
+            .buttonStyle(SigningButtonStyle())
             .disabled(model.locked)
         }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 8)
-        .frame(maxWidth: 510)
-        .frame(maxWidth: .infinity)
+        .padding(16)
+        .signingSurface()
     }
 
-    private func progressLabel(_ title: String) -> some View {
-        HStack(spacing: 9) {
-            ProgressView().controlSize(.small).accessibilityHidden(true)
+    private func credentialStatus(_ title: String, file: CredentialFile?) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: file == nil ? "circle.dashed" : "checkmark.circle.fill")
+                .foregroundStyle(file == nil ? SigningTheme.muted : SigningTheme.success)
+                .accessibilityHidden(true)
             Text(title)
+                .foregroundStyle(SigningTheme.text)
+            Spacer(minLength: 0)
+            Text(file?.name ?? "Required")
+                .foregroundStyle(SigningTheme.muted)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .layoutPriority(file == nil ? 1 : 0)
         }
+        .font(.footnote)
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private func resultPanel(_ ipa: MobileIPA, wide: Bool) -> some View {
+        let layout = wide ? AnyLayout(HStackLayout(spacing: 24))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 20))
+
+        let content = layout {
+            HStack(spacing: 12) {
+                SigningGlyph(symbol: "checkmark", foreground: SigningTheme.success, fill: SigningTheme.surface)
+                VStack(alignment: .leading, spacing: 5) {
+                    sectionTitle("Signed IPA")
+                        .foregroundStyle(SigningTheme.success)
+                    Text(ipa.url.lastPathComponent)
+                        .font(.footnote)
+                        .foregroundStyle(SigningTheme.muted)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { resultActions(ipa, spaced: !wide) }
+                VStack(alignment: .leading, spacing: 12) { resultActions(ipa) }
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.tint(SigningTheme.success.opacity(0.14)),
+                                in: RoundedRectangle(cornerRadius: SigningTheme.panelRadius))
+        } else {
+            content.signingSurface(fill: SigningTheme.successFill)
+        }
+    }
+
+    @ViewBuilder private func resultActions(_ ipa: MobileIPA, spaced: Bool = false) -> some View {
+        let isPhone = UIDevice.current.userInterfaceIdiom == .phone
+        let installing = model.installing
+
+        ShareLink(item: ipa.url, preview: SharePreview(ipa.url.lastPathComponent)) {
+            Label("Share IPA", systemImage: "square.and.arrow.up")
+                .frame(maxWidth: isPhone ? .infinity : nil)
+        }
+        .buttonStyle(SigningButtonStyle())
+        if spaced && !isPhone { Spacer(minLength: 0) }
+        Button(role: installing ? .destructive : nil) {
+            if installing {
+                model.stopInstall()
+            } else {
+                editingIdentifier = false
+                Task { await model.sign() }
+            }
+        } label: {
+            Text("Sign Again")
+                .opacity(installing ? 0 : 1)
+                .overlay { if installing { Text("Cancel") } }
+        }
+        .buttonStyle(SigningButtonStyle(appearance: isPhone ? .secondary : .quiet, destructive: installing))
+        .layoutPriority(isPhone ? 1 : 0)
+        .accessibilityLabel(installing ? "Cancel transfer" : "Sign Again")
+        .disabled(!installing && (model.locked || !model.credentials.isComplete))
+    }
+
+    private func actionBar(wide: Bool) -> some View {
+        MobilePrimaryAction(alignment: wide ? .trailing : .center, action: runPrimaryAction) {
+            if let busy = model.busy {
+                progressLabel(busy)
+            } else if model.installing {
+                progressLabel("Installing…")
+            } else if model.result != nil {
+                Label("Install", systemImage: "arrow.down.to.line")
+            } else if model.credentials.isComplete {
+                Label("Sign IPA", systemImage: "signature")
+            } else {
+                Label("Set Up Signing", systemImage: "key")
+            }
+        }
+        .disabled(model.locked)
+    }
+
+    private func openSettings() {
+        editingIdentifier = false
+        sheet = .settings
     }
 
     private func runPrimaryAction() {
@@ -264,7 +382,67 @@ private struct SignScreen: View {
         } else if model.credentials.isComplete {
             Task { await model.sign() }
         } else {
-            sheet = .settings
+            openSettings()
+        }
+    }
+}
+
+private struct MobileGlassButtonStyle<Outline: InsettableShape>: ButtonStyle {
+    let shape: Outline
+    var tint: Color? = nil
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(enabled ? SigningTheme.ink : SigningTheme.muted)
+            .mobileButtonGlass(tint: tint, enabled: enabled, pressed: configuration.isPressed, in: shape)
+    }
+}
+
+private func sectionTitle(_ title: String) -> some View {
+    Text(title)
+        .font(.system(.title3, design: .serif, weight: .semibold))
+        .accessibilityAddTraits(.isHeader)
+}
+
+private func progressLabel(_ title: String) -> some View {
+    HStack(spacing: 9) {
+        ProgressView().controlSize(.small).accessibilityHidden(true)
+        Text(title)
+    }
+    .accessibilityElement(children: .combine)
+}
+
+private struct MobilePrimaryAction<Label: View>: View {
+    var alignment: Alignment = .center
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Button(action: action) {
+            label()
+                .font(.body.weight(.semibold))
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .frame(minWidth: 194, minHeight: 54)
+        }
+        .buttonStyle(MobileGlassButtonStyle(shape: Capsule(), tint: SigningTheme.ink.opacity(0.24)))
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .frame(maxWidth: 850, alignment: alignment)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func mobileActionBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        if #available(iOS 26.0, *) {
+            safeAreaBar(edge: .bottom, spacing: 0, content: bar)
+        } else {
+            safeAreaInset(edge: .bottom, spacing: 0) {
+                bar().background(.regularMaterial)
+            }
         }
     }
 }
@@ -284,73 +462,136 @@ private struct SigningSettings: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    row("Certificate", file: model.credentials.certificate, kind: .certificate)
-                    row("Provisioning Profile", file: model.credentials.profile, kind: .profile)
-                    SecureField("Certificate Password (optional)", text: $model.credentials.password)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } footer: {
-                    Text("Wet Sign remembers your signing setup in this device’s Keychain.")
-                }
-                if let error = model.keychainStatus { Text(error).foregroundStyle(.red).font(.footnote) }
-                if let busy = model.busy { ProgressView(busy) }
-                if model.credentials.isComplete {
-                    Button("Forget Credentials…", role: .destructive) { removeCredentials = true }
-                }
-                Section {
-                    TextField("Bundle ID Prefix", text: $prefix, prompt: Text("com."))
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.asciiCapable)
-                } header: {
-                    Text("Bundle ID Prefix")
-                } footer: {
-                    if BundleID.normalizedPrefix(prefix) == nil {
-                        Text("Use a prefix such as com. or com.example.").foregroundStyle(.red)
-                    } else {
-                        Text("Wet Sign adds this prefix before signing if the Bundle ID is missing it. Leave blank to disable.")
+                if let error = model.keychainStatus {
+                    Section {
+                        Label(error, systemImage: "exclamationmark.circle.fill")
+                            .foregroundStyle(SigningTheme.error)
                     }
                 }
+                credentialsSection
+                prefixSection
                 Section("Installation") {
-                    Text("Install uses api.palera.in for the manifest. It receives the app name, version, Bundle ID, and a temporary local address.")
+                    Text("Install sends the app name, version, Bundle ID, and a temporary local address to api.palera.in to create the install manifest.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SigningTheme.muted)
                 }
             }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .background(SigningTheme.canvas.ignoresSafeArea())
+            .scrollDismissesKeyboard(.interactively)
             .disabled(model.locked)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                saveAction.background(SigningTheme.canvas)
+            }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { if await model.saveSetup() { dismiss() } } }
-                        .disabled(model.locked || !model.credentials.isComplete)
+                ToolbarItem(placement: .primaryAction) {
+                    Button { dismiss() } label: {
+                        Label("Close", systemImage: "xmark")
+                            .labelStyle(.iconOnly)
+                    }
                 }
             }
-            .sheet(item: $selection) { kind in
-                SigningFilePicker { url in
-                    Task { await model.importCredential(url, isCertificate: kind == .certificate) }
-                }
+        }
+        .sheet(item: $selection) { kind in
+            SigningFilePicker { url in
+                Task { await model.importCredential(url, isCertificate: kind == .certificate) }
             }
-            .confirmationDialog("Remove signing credentials?", isPresented: $removeCredentials, titleVisibility: .visible) {
-                Button("Remove", role: .destructive) { Task { await model.forgetSetup() } }
+        }
+        .alert("Remove signing credentials?", isPresented: $removeCredentials) {
+            Button("Remove", role: .destructive) { Task { await model.forgetSetup() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The certificate, provisioning profile, and password will be removed from Keychain.")
+        }
+    }
+
+    private var credentialsSection: some View {
+        Section {
+            credentialRow("Certificate", file: model.credentials.certificate, formats: ".p12 or .pfx", kind: .certificate)
+            credentialRow("Provisioning profile", file: model.credentials.profile, formats: ".mobileprovision", kind: .profile)
+            LabeledContent("Password") {
+                SecureField("Certificate password", text: $model.credentials.password, prompt: Text("Optional"))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .multilineTextAlignment(.trailing)
+                    .accessibilityLabel("Certificate password")
+            }
+            if model.credentials.isComplete {
+                Button("Forget Credentials…", role: .destructive) { removeCredentials = true }
+                    .foregroundStyle(SigningTheme.error)
+            }
+        } header: {
+            Text("Signing credentials")
+        } footer: {
+            Text("Credentials are stored in Keychain when you save or sign.")
+                .foregroundStyle(SigningTheme.muted)
+        }
+    }
+
+    private var prefixSection: some View {
+        Section {
+            TextField("Bundle ID prefix", text: $prefix, prompt: Text("com.example."))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.asciiCapable)
+                .font(.body.monospaced())
+                .accessibilityLabel("Bundle ID prefix")
+        } header: {
+            Text("Bundle ID prefix")
+        } footer: {
+            if BundleID.normalizedPrefix(prefix) == nil {
+                Text("Use a prefix such as com. or com.example.")
+                    .foregroundStyle(SigningTheme.error)
+            } else {
+                Text("Saved automatically. Added before signing when missing from the Bundle ID. Leave blank to turn it off.")
+                    .foregroundStyle(SigningTheme.muted)
             }
         }
     }
 
-    private func row(_ title: String, file: CredentialFile?, kind: CredentialSelection) -> some View {
+    private var saveAction: some View {
+        MobilePrimaryAction {
+            Task { if await model.saveSetup() { dismiss() } }
+        } label: {
+            if let busy = model.busy {
+                progressLabel(busy)
+            } else {
+                Text("Save Credentials")
+            }
+        }
+        .disabled(model.locked || !model.credentials.isComplete)
+    }
+
+    private func credentialRow(_ title: String, file: CredentialFile?, formats: String, kind: CredentialSelection) -> some View {
         Button {
             selection = kind
         } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.body.weight(.medium))
-                Text(file?.name ?? (kind == .certificate ? "Choose .p12 or .pfx…" : "Choose .mobileprovision…"))
-                    .font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SigningTheme.text)
+                    Text(file?.name ?? formats)
+                        .font(.footnote)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .foregroundStyle(SigningTheme.muted)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(SigningTheme.muted)
+                    .accessibilityHidden(true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 3)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityHint(file == nil ? "Choose a file" : "Replace this file")
     }
 }
 

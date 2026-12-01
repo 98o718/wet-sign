@@ -32,7 +32,7 @@ final class WetSignModel: ObservableObject {
         do {
             stored = try await Task.detached { try CredentialKeychain.load() }.value
             if let stored { credentials = stored }
-        } catch { keychainStatus = error.localizedDescription }
+        } catch { keychainStatus = "Could not load saved signing credentials. \(error.localizedDescription)" }
     }
 
     func importIPA(_ file: URL) async {
