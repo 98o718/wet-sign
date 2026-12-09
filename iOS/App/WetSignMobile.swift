@@ -33,6 +33,7 @@ private struct SignScreen: View {
     @ObservedObject var model: WetSignModel
     @State private var sheet: SignSheet?
     @State private var editBundleID = false
+    @State private var copiedLink = false
     @FocusState private var editingIdentifier: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -65,6 +66,7 @@ private struct SignScreen: View {
                         scroll.scrollTo(ScrollTarget.feedback, anchor: .top)
                     }
                 }
+                .onChange(of: model.shareLink) { _ in copiedLink = false }
                 .mobileActionBar {
                     if model.ipa != nil { actionBar(wide: wide) }
                 }
@@ -387,9 +389,15 @@ private struct SignScreen: View {
                 Task { await model.sign() }
             }
         } label: {
-            Text("Sign Again")
+            Label("Sign Again", systemImage: "arrow.clockwise")
+                .frame(maxWidth: isPhone ? .infinity : nil)
                 .opacity(installing ? 0 : 1)
-                .overlay { if installing { Text("Cancel") } }
+                .overlay {
+                    if installing {
+                        Label("Cancel", systemImage: "xmark")
+                            .frame(maxWidth: isPhone ? .infinity : nil)
+                    }
+                }
         }
         .buttonStyle(SigningButtonStyle(appearance: isPhone ? .secondary : .quiet, destructive: installing))
         .layoutPriority(isPhone ? 1 : 0)
@@ -406,34 +414,48 @@ private struct SignScreen: View {
                     .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
             }
         } else if let url = model.shareLink {
-            VStack(alignment: .leading, spacing: 10) {
-                Label("Install link", systemImage: "link")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(SigningTheme.success)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Label("Install link", systemImage: "link")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SigningTheme.success)
+                    Spacer(minLength: 0)
+                    Button { model.removeShareLink() } label: {
+                        Image(systemName: "xmark")
+                            .font(.footnote.weight(.semibold))
+                            .frame(width: 26, height: 26)
+                    }
+                    .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
+                    .accessibilityLabel("Remove install link")
+                }
                 Text(url.absoluteString)
                     .font(.system(.footnote, design: .monospaced))
-                    .lineLimit(2)
+                    .foregroundStyle(SigningTheme.muted)
+                    .lineLimit(1)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
                 HStack(spacing: 10) {
                     ShareLink(item: url) {
                         Label("Send Link", systemImage: "square.and.arrow.up")
+                            .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(SigningButtonStyle())
                     Button {
                         UIPasteboard.general.string = url.absoluteString
+                        copiedLink = true
+                        Task {
+                            try? await Task.sleep(for: .seconds(1.6))
+                            copiedLink = false
+                        }
                     } label: {
-                        Label("Copy", systemImage: "doc.on.doc")
+                        Label(copiedLink ? "Copied" : "Copy", systemImage: copiedLink ? "checkmark" : "doc.on.doc")
+                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(SigningButtonStyle(appearance: .quiet))
-                    Spacer(minLength: 0)
-                    Button(role: .destructive) { model.removeShareLink() } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
-                    .accessibilityLabel("Remove install link")
+                    .buttonStyle(SigningButtonStyle())
                 }
             }
+            .padding(14)
+            .signingSurface()
         }
     }
 
