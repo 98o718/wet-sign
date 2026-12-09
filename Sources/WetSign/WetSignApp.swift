@@ -128,9 +128,6 @@ private final class AirDropPresentation: NSObject, NSSharingServiceDelegate {
     weak var anchor: NSView?
     private let service = NSSharingService(named: .sendViaAirDrop)
 
-    /// The system AirDrop icon from the sharing service (SF Symbols has no AirDrop glyph).
-    var icon: NSImage? { service?.image }
-
     func share(_ file: URL) -> Bool {
         let items = [file as NSURL]
         guard let service, service.canPerform(withItems: items) else { return false }
@@ -164,6 +161,37 @@ private struct AirDropAnchor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { NSView() }
 
     func updateNSView(_ view: NSView, context: Context) { presentation.anchor = view }
+}
+
+/// Monochrome AirDrop-style radar glyph: concentric rings with a bottom notch and a center dot.
+private struct AirDropGlyph: View {
+    var body: some View {
+        GeometryReader { geometry in
+            let side = min(geometry.size.width, geometry.size.height)
+            ZStack {
+                AirDropRings()
+                    .stroke(style: StrokeStyle(lineWidth: side * 0.06, lineCap: .round))
+                Circle()
+                    .frame(width: side * 0.22, height: side * 0.22)
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+        }
+    }
+}
+
+private struct AirDropRings: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let maxRadius = min(rect.width, rect.height) / 2
+        let notch = Double.pi / 5.5
+        for scale in [0.48, 0.72, 0.94] {
+            path.addArc(center: center, radius: maxRadius * scale,
+                        startAngle: .radians(.pi / 2 + notch), endAngle: .radians(.pi / 2 - notch + 2 * .pi),
+                        clockwise: false)
+        }
+        return path
+    }
 }
 
 private struct SigningSettings: View {
@@ -1036,16 +1064,8 @@ private struct SignerView: View {
                 .macSigningButton()
                 .fixedSize(horizontal: true, vertical: false)
             Button { shareViaAirDrop(file) } label: {
-                if let icon = airDrop.icon {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 15, height: 15)
-                } else {
-                    Image(systemName: "dot.radiowaves.left.and.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(width: 16)
-                }
+                AirDropGlyph()
+                    .frame(width: 15, height: 15)
             }
             .macSigningButton(appearance: .quiet)
             .fixedSize(horizontal: true, vertical: false)
