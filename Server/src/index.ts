@@ -3,6 +3,7 @@ import qrcode from "qrcode-generator";
 export interface Env {
   IPA: R2Bucket;
   UPLOAD_TOKEN?: string;
+  READ_TOKEN?: string;
   LINK_TTL_HOURS: string;
   MAX_IPA_BYTES: string;
 }
@@ -33,7 +34,10 @@ export default {
 
       if (path === "/api/links" && request.method === "POST") return await createLink(request, env);
 
-      if (path === "/api/apps" && request.method === "GET") return await listApps(env);
+      if (path === "/api/apps" && request.method === "GET") {
+        if (!readAuthorized(request, env)) return unauthorizedRead();
+        return await listApps(env);
+      }
 
       if (path === "/api/records" && request.method === "GET") return await listRecords(request, env);
 
@@ -47,7 +51,10 @@ export default {
       if (iconUpload && request.method === "PUT") return await putIcon(request, env, iconUpload[1]);
 
       const icon = path.match(new RegExp(`^/icon/(${ID_PATTERN})$`));
-      if (icon && (request.method === "GET" || request.method === "HEAD")) return await serveIcon(request, env, icon[1]);
+      if (icon && (request.method === "GET" || request.method === "HEAD")) {
+        if (!readAuthorized(request, env)) return unauthorizedRead();
+        return await serveIcon(request, env, icon[1]);
+      }
 
       const complete = path.match(new RegExp(`^/api/links/(${ID_PATTERN})/complete$`));
       if (complete && request.method === "POST") return await completeLink(request, env, url, complete[1]);
@@ -56,16 +63,28 @@ export default {
       if (remove && request.method === "DELETE") return await deleteLink(request, env, remove[1]);
 
       const page = path.match(new RegExp(`^/i/(${ID_PATTERN})$`));
-      if (page && request.method === "GET") return await installPage(env, url, page[1]);
+      if (page && request.method === "GET") {
+        if (!readAuthorized(request, env)) return unauthorizedRead();
+        return await installPage(env, url, page[1]);
+      }
 
       const manifest = path.match(new RegExp(`^/m/(${ID_PATTERN})$`));
-      if (manifest && request.method === "GET") return await installManifest(env, url, manifest[1]);
+      if (manifest && request.method === "GET") {
+        if (!readAuthorized(request, env)) return unauthorizedRead();
+        return await installManifest(env, url, manifest[1]);
+      }
 
       const file = path.match(new RegExp(`^/f/(${ID_PATTERN})$`));
-      if (file && (request.method === "GET" || request.method === "HEAD")) return await serveIPA(request, env, file[1]);
+      if (file && (request.method === "GET" || request.method === "HEAD")) {
+        if (!readAuthorized(request, env)) return unauthorizedRead();
+        return await serveIPA(request, env, file[1]);
+      }
 
       const qr = path.match(new RegExp(`^/q/(${ID_PATTERN})$`));
-      if (qr && request.method === "GET") return qrCode(url, qr[1]);
+      if (qr && request.method === "GET") {
+        if (!readAuthorized(request, env)) return unauthorizedRead();
+        return qrCode(env, url, qr[1]);
+      }
 
       return new Response("Not found", { status: 404 });
     } catch (error) {
@@ -88,6 +107,25 @@ function json(value: unknown, status = 200): Response {
 
 function authorized(request: Request, env: Env): boolean {
   return !!env.UPLOAD_TOKEN && request.headers.get("Authorization") === `Bearer ${env.UPLOAD_TOKEN}`;
+}
+
+// Reads accept the upload token or the read token via Authorization header, or the
+// read token via ?t= query (browsers and the iOS installer cannot send headers).
+// The upload token is never accepted in query strings to keep it out of URLs and logs.
+function readAuthorized(request: Request, env: Env): boolean {
+  if (!env.READ_TOKEN) return true;
+  const header = request.headers.get("Authorization");
+  if (header === `Bearer ${env.READ_TOKEN}`) return true;
+  if (env.UPLOAD_TOKEN && header === `Bearer ${env.UPLOAD_TOKEN}`) return true;
+  return new URL(request.url).searchParams.get("t") === env.READ_TOKEN;
+}
+
+function readQuery(env: Env): string {
+  return env.READ_TOKEN ? `?t=${env.READ_TOKEN}` : "";
+}
+
+function unauthorizedRead(): Response {
+  return new Response("Unauthorized", { status: 401 });
 }
 
 function ttlHours(env: Env): number {
@@ -214,7 +252,7 @@ async function putWholeFile(request: Request, env: Env, url: URL, id: string): P
   if (!found.link.permanent) found.link.expires = Date.now() + ttlHours(env) * 3_600_000;
   delete found.link.uploadId;
   await putRecord(env, found.key, found.link);
-  return json({ url: `${url.origin}/i/${id}`, expires: found.link.expires });
+  return json({ url: `${url.origin}/i/${id}${readQuery(env)}`, expires: found.link.expires });
 }
 
 async function putIcon(request: Request, env: Env, id: string): Promise<Response> {
@@ -282,7 +320,7 @@ async function completeLink(request: Request, env: Env, url: URL, id: string): P
   if (!found.link.permanent) found.link.expires = Date.now() + ttlHours(env) * 3_600_000;
   delete found.link.uploadId;
   await putRecord(env, found.key, found.link);
-  return json({ url: `${url.origin}/i/${id}`, expires: found.link.expires });
+  return json({ url: `${url.origin}/i/${id}${readQuery(env)}`, expires: found.link.expires });
 }
 
 async function deleteLink(request: Request, env: Env, id: string): Promise<Response> {
@@ -368,14 +406,14 @@ async function installPage(env: Env, url: URL, id: string): Promise<Response> {
       { status: 410, headers }
     );
   }
-  const manifest = `${url.origin}/m/${id}`;
+  const manifest = `${url.origin}/m/${id}${readQuery(env)}`;
   const allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
   const encoded = [...manifest].map((c) => (allowed.includes(c) ? c : "%" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"))).join("");
   const handoff = `itms-services://?action=download-manifest&url=${encoded}`;
   const name = esc(link.name);
   const version = esc(link.version);
   const iconObject = link.icon ? await env.IPA.head("icon/" + id) : null;
-  const iconHTML = iconObject ? `<img class="icon" src="/icon/${id}" alt="" onerror="this.style.display='none'">` : "";
+  const iconHTML = iconObject ? `<img class="icon" src="/icon/${id}${readQuery(env)}" alt="" onerror="this.style.display='none'">` : "";
   const html = `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
@@ -404,7 +442,7 @@ h1{font-size:24px;margin:0 0 6px}
 async function installManifest(env: Env, url: URL, id: string): Promise<Response> {
   const link = await liveRecord(env, id);
   if (!link) return new Response("Link expired", { status: 410 });
-  return new Response(manifestXML(link.bundleID, link.name, link.version, `${url.origin}/f/${id}`), {
+  return new Response(manifestXML(link.bundleID, link.name, link.version, `${url.origin}/f/${id}${readQuery(env)}`), {
     headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "no-store" },
   });
 }
@@ -432,9 +470,9 @@ async function serveIPA(request: Request, env: Env, id: string): Promise<Respons
   return new Response(request.method === "HEAD" ? null : object.body, { headers });
 }
 
-function qrCode(url: URL, id: string): Response {
+function qrCode(env: Env, url: URL, id: string): Response {
   const qr = qrcode(0, "M");
-  qr.addData(`${url.origin}/i/${id}`);
+  qr.addData(`${url.origin}/i/${id}${readQuery(env)}`);
   qr.make();
   const svg = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
   return new Response(svg, { headers: { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" } });

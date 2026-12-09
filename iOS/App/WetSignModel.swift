@@ -159,12 +159,14 @@ final class WetSignModel: ObservableObject {
                 guard attempt == id else { return }
                 guard let manifest = InstallManifest.address(ipa: result, source: source),
                       let handoff = InstallManifest.installerURL(manifest: manifest) else {
-                    throw MobileFailure(message: "Could not create the install link.")
+                    throw MobileFailure(message: InstallManifest.serviceBase == nil
+                        ? "No link server configured. Add it in Settings → Link server."
+                        : "Could not create the install link.")
                 }
                 let (data, response) = try await URLSession.shared.data(for: URLRequest(url: manifest, timeoutInterval: 15))
                 guard attempt == id else { return }
                 guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-                      http.url?.scheme == "https", http.url?.host == InstallManifest.serviceBase.host,
+                      http.url?.scheme == "https", http.url?.host == InstallManifest.serviceBase?.host,
                       InstallManifest.matches(data, ipa: result, source: source) else {
                     throw MobileFailure(message: "The install manifest did not match this IPA. Try again or share the file.")
                 }

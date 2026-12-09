@@ -14,7 +14,7 @@ crons = ["0 * * * *"]
 LINK_TTL_HOURS = "24"
 MAX_IPA_BYTES = "2147483648"
 
-# After attaching a domain, uncomment and adjust:
-[[routes]]
-pattern = "ipa.fettuccine.qzz.io"
-custom_domain = true
+# Copy this file to wrangler.toml (gitignored) and set your own hostname:
+# [[routes]]
+# pattern = "share.example.com"
+# custom_domain = true

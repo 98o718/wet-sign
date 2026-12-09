@@ -197,12 +197,13 @@ final class LocalIPA: @unchecked Sendable {
 }
 
 enum InstallManifest {
-    static var serviceBase: URL {
-        LinkServerSettings.serverURL ?? URL(string: "https://api.palera.in")!
+    static var serviceBase: URL? {
+        LinkServerSettings.serverURL
     }
 
     static func address(ipa: MobileIPA, source: URL) -> URL? {
-        guard var components = URLComponents(url: serviceBase.appendingPathComponent("genPlist"),
+        guard let base = serviceBase,
+              var components = URLComponents(url: base.appendingPathComponent("genPlist"),
                                              resolvingAgainstBaseURL: false) else { return nil }
         components.queryItems = [
             URLQueryItem(name: "bundleid", value: ipa.bundleID),

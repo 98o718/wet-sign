@@ -3,3 +3,5 @@ node_modules/
 .dev.vars
 .upload-token
 .config-*.b64
+wrangler.toml
+.read-token

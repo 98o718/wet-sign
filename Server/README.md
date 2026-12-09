@@ -21,10 +21,13 @@ Cloudflare free plan:
 ```sh
 cd Server
 npm install
+cp wrangler.example.toml wrangler.toml   # gitignored; set your hostname and KV id if used
 npx wrangler login                          # opens the browser, click Allow
 npx wrangler r2 bucket create wet-sign-ipas
 openssl rand -hex 32                        # generate an upload token
 npx wrangler secret put UPLOAD_TOKEN        # paste the token
+openssl rand -hex 32                        # generate a read token
+npx wrangler secret put READ_TOKEN          # paste the token
 npx wrangler deploy
 ```
 
@@ -51,10 +54,24 @@ and cannot complete an Access login; those paths stay protected by unguessable l
 
 ## App configuration
 
-- **macOS**: Settings → Install link server → URL + upload token. **Share Link** then
+- **macOS**: Settings → Install link server → URL + upload token + read token. **Share Link**
   uploads the IPA and returns a link that expires after 24 hours.
-- **iOS**: Settings → Link server → URL + upload token. The URL is also used for local
-  install manifests. Leave it blank to keep using `api.palera.in` for local installs.
+- **iOS**: Settings → Link server → the same values. The server is required for Install,
+  Share Link, and the Apps tab.
+
+## Authorization
+
+- **Writes** (upload, icon, delete, `/api/records`) require `UPLOAD_TOKEN` via
+  `Authorization: Bearer …`.
+- **Reads** (`/api/apps`, `/i/`, `/m/`, `/f/`, `/q/`, `/icon/`) require `READ_TOKEN`
+  (or the upload token) via the Authorization header, or `?t=<READ_TOKEN>` in the URL —
+  browsers and the iOS installer cannot send headers. The upload token is never accepted
+  in query strings, so it stays out of URLs and logs. Without `READ_TOKEN` configured,
+  reads stay open.
+- `/genPlist` is open: it only renders a manifest from parameters and stores nothing.
+- Shared links and manifest/IPA URLs embed `?t=<READ_TOKEN>` automatically, so recipients
+  can install without configuring anything; the Apps tab sends the read token as a header.
+- Installation still requires a device registered in the provisioning profile (enforced by iOS).
 
 ## Permanent apps (iOS Apps tab)
 
@@ -75,9 +92,10 @@ than KV because R2 is strongly consistent — a freshly uploaded app appears in 
 Both apps can export their settings as a base64 JSON profile and apply a pasted profile:
 
 - **Full config** includes the upload token — for the owner's own devices.
-- **Reader config** omits the token — for other users; applying it removes upload access.
+- **Reader config** includes only the read token — for other users; they can browse and
+  install but not upload or delete.
 
-Payload: `{"v":1,"server":"https://…","token":"…","prefix":"…"}`
+Payload: `{"v":1,"server":"https://…","token":"…","read":"…","prefix":"…"}`
 (optional fields omitted). Applying a profile replaces the current server settings.
 
 ## Limits and behavior

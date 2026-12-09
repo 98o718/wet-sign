@@ -169,6 +169,7 @@ private struct SigningSettings: View {
     @State private var draft = ""
     @State private var serverDraft = ""
     @State private var tokenDraft = ""
+    @State private var readDraft = ""
     @State private var profileDraft = ""
     @State private var profileStatus: String?
     @State private var profileFailed = false
@@ -215,6 +216,7 @@ private struct SigningSettings: View {
             draft = prefix
             serverDraft = LinkServerSettings.serverURL?.absoluteString ?? ""
             tokenDraft = LinkServerSettings.uploadToken ?? ""
+            readDraft = LinkServerSettings.readToken ?? ""
         }
     }
 
@@ -226,7 +228,7 @@ private struct SigningSettings: View {
                 .font(.subheadline.weight(.semibold))
                 .accessibilityHidden(true)
             TextField("Bundle ID prefix", text: $draft,
-                      prompt: Text("com.example.").foregroundColor(SigningTheme.muted))
+                      prompt: Text("com.example.").signingPlaceholder())
                 .textFieldStyle(.plain)
                 .font(.system(.body, design: .monospaced))
                 .padding(.horizontal, 10)
@@ -257,7 +259,7 @@ private struct SigningSettings: View {
                 .font(.subheadline.weight(.semibold))
                 .accessibilityHidden(true)
             TextField("Install link server", text: $serverDraft,
-                      prompt: Text("https://share.example.com").foregroundColor(SigningTheme.muted))
+                      prompt: Text("https://share.example.com").signingPlaceholder())
                 .textFieldStyle(.plain)
                 .font(.system(.body, design: .monospaced))
                 .padding(.horizontal, 10)
@@ -265,14 +267,21 @@ private struct SigningSettings: View {
                 .signingSurface(radius: SigningTheme.controlRadius, fill: SigningTheme.input)
                 .macPointerFeedback(in: RoundedRectangle(cornerRadius: SigningTheme.controlRadius))
             SecureField("Upload token", text: $tokenDraft,
-                        prompt: Text("Upload token").foregroundColor(SigningTheme.muted))
+                        prompt: Text("Upload token").signingPlaceholder())
+                .textFieldStyle(.plain)
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .signingSurface(radius: SigningTheme.controlRadius, fill: SigningTheme.input)
+                .macPointerFeedback(in: RoundedRectangle(cornerRadius: SigningTheme.controlRadius))
+            SecureField("Read token", text: $readDraft,
+                        prompt: Text("Read token").signingPlaceholder())
                 .textFieldStyle(.plain)
                 .padding(.horizontal, 10)
                 .frame(height: 34)
                 .signingSurface(radius: SigningTheme.controlRadius, fill: SigningTheme.input)
                 .macPointerFeedback(in: RoundedRectangle(cornerRadius: SigningTheme.controlRadius))
             Text(validServer
-                 ? "Uploads signed IPAs and returns a link that keeps working when this Mac is offline."
+                 ? "Upload token publishes links; read token lets devices browse and install."
                  : "Enter a valid https:// address.")
                 .font(.footnote)
                 .foregroundStyle(validServer ? SigningTheme.muted : SigningTheme.error)
@@ -297,7 +306,7 @@ private struct SigningSettings: View {
             }
             HStack(spacing: 7) {
                 TextField("Paste config", text: $profileDraft,
-                          prompt: Text("Base64 configuration").foregroundColor(SigningTheme.muted))
+                          prompt: Text("Base64 configuration").signingPlaceholder())
                     .textFieldStyle(.plain)
                     .font(.system(.footnote, design: .monospaced))
                     .padding(.horizontal, 10)
@@ -334,6 +343,7 @@ private struct SigningSettings: View {
             profileDraft = ""
             serverDraft = LinkServerSettings.serverURL?.absoluteString ?? ""
             tokenDraft = LinkServerSettings.uploadToken ?? ""
+            readDraft = LinkServerSettings.readToken ?? ""
             profileStatus = "Configuration applied."
             profileFailed = false
         } else {
@@ -347,6 +357,7 @@ private struct SigningSettings: View {
         prefix = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         LinkServerSettings.serverURL = LinkServerSettings.normalized(serverDraft)
         LinkServerSettings.setUploadToken(tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines))
+        LinkServerSettings.setReadToken(readDraft.trimmingCharacters(in: .whitespacesAndNewlines))
         close()
     }
 }
@@ -660,7 +671,7 @@ private struct SignerView: View {
                         .accessibilityHidden(true)
                 }
                 TextField("Bundle ID override", text: $bundleIDText,
-                          prompt: Text(placeholder).foregroundColor(SigningTheme.muted))
+                          prompt: Text(placeholder).signingPlaceholder())
                     .textFieldStyle(.plain)
                     .focused($focusedField, equals: .bundleID)
                     .accessibilityLabel("Bundle ID override")
@@ -682,7 +693,7 @@ private struct SignerView: View {
                 .font(.subheadline.weight(.semibold))
                 .accessibilityHidden(true)
             SecureField("Certificate password", text: $credentials.password,
-                        prompt: Text("If required by the certificate").foregroundColor(SigningTheme.muted))
+                        prompt: Text("If required by the certificate").signingPlaceholder())
                 .textFieldStyle(.plain)
                 .font(.subheadline)
                 .padding(.horizontal, 10)

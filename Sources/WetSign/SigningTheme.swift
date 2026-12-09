@@ -60,6 +60,13 @@ extension View {
     }
 }
 
+extension Text {
+    /// Uniform placeholder style for every input field: regular face, muted color.
+    func signingPlaceholder() -> Text {
+        font(.body).foregroundColor(SigningTheme.muted)
+    }
+}
+
 struct SigningGlyph: View {
     let symbol: String
     var size: CGFloat = 38

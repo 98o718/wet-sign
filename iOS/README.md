@@ -8,7 +8,7 @@ Wet Sign for iOS is a separate native app for iPhone and iPad running iOS 16 or 
 
 **Install** uses the same approach as [ForgeSign](https://github.com/Mesutcydev/ForgeSign-iOS). An HTTPS service receives the app name, version, bundle ID, and a temporary URL on `127.0.0.1` to generate the installation manifest. The iOS installer downloads the IPA from that local URL. If the system prompt doesn't open directly, Wet Sign shows an **Open the iOS installer** link in Safari. After confirming the prompt, return to Wet Sign and wait for the transfer to finish.
 
-By default the manifest service is `api.palera.in`. Set your own service in **Settings → Link server** — the bundled [Wet Sign link server](../Server/README.md) (Cloudflare Worker, free plan) implements the same contract and also hosts shareable install links. The upload token enables **Share Link**; links expire after 24 hours, and installation still requires a device registered in the provisioning profile.
+The manifest service is your own [Wet Sign link server](../Server/README.md) (Cloudflare Worker, free plan), configured in **Settings → Link server**; it is required for Install, Share Link, and the Apps tab. The upload token enables publishing; the read token enables browsing and installing. Share Link produces links that expire after 24 hours, and installation still requires a device registered in the provisioning profile.
 
 ## Apps tab
 

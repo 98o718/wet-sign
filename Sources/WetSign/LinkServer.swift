@@ -47,6 +47,7 @@ struct LinkConfigProfile: Codable {
     var v: Int = 1
     var server: String?
     var token: String?
+    var read: String?
     var prefix: String?
 }
 
@@ -55,6 +56,7 @@ enum LinkConfigCodec {
         var profile = LinkConfigProfile()
         profile.server = LinkServerSettings.serverURL?.absoluteString
         profile.prefix = UserDefaults.standard.string(forKey: BundleID.prefixPreferenceKey)
+        profile.read = LinkServerSettings.readToken
         if includeToken {
             profile.token = LinkServerSettings.uploadToken
         }
@@ -74,6 +76,7 @@ enum LinkConfigCodec {
             LinkServerSettings.serverURL = nil
         }
         LinkServerSettings.setUploadToken(profile.token)
+        LinkServerSettings.setReadToken(profile.read)
         if let prefix = profile.prefix {
             UserDefaults.standard.set(prefix, forKey: BundleID.prefixPreferenceKey)
         }
@@ -92,6 +95,9 @@ enum LinkServerSettings {
 
     static var uploadToken: String? { keychainValue(account: "upload-token") }
     static func setUploadToken(_ value: String?) { storeKeychainValue(value, account: "upload-token") }
+
+    static var readToken: String? { keychainValue(account: "read-token") }
+    static func setReadToken(_ value: String?) { storeKeychainValue(value, account: "read-token") }
 
     static func normalized(_ raw: String?) -> URL? {
         let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -135,9 +141,28 @@ enum LinkServerSettings {
 struct LinkServerClient: Sendable {
     let base: URL
     let token: String
+    var readToken: String = ""
+
+    init(base: URL, token: String, readToken: String? = nil) {
+        self.base = base
+        self.token = token
+        self.readToken = readToken ?? LinkServerSettings.readToken ?? ""
+    }
 
     static let singleShotLimit = 64 * 1024 * 1024
     static let chunkSize = 32 * 1024 * 1024
+
+    private var authHeader: String {
+        "Bearer \(token.isEmpty ? readToken : token)"
+    }
+
+    private func readQuery(_ url: URL) -> URL {
+        guard !readToken.isEmpty, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url
+        }
+        components.queryItems = (components.queryItems ?? []) + [URLQueryItem(name: "t", value: readToken)]
+        return components.url ?? url
+    }
 
     func upload(file: URL, metadata: AppMetadata, permanent: Bool = false,
                 linkID: @escaping @Sendable (String) -> Void = { _ in },
@@ -193,15 +218,15 @@ struct LinkServerClient: Sendable {
     }
 
     func pageURL(for id: String) -> URL {
-        base.appendingPathComponent("i").appendingPathComponent(id)
+        readQuery(base.appendingPathComponent("i").appendingPathComponent(id))
     }
 
     func manifestURL(for id: String) -> URL {
-        base.appendingPathComponent("m").appendingPathComponent(id)
+        readQuery(base.appendingPathComponent("m").appendingPathComponent(id))
     }
 
     func iconURL(for id: String) -> URL {
-        base.appendingPathComponent("icon").appendingPathComponent(id)
+        readQuery(base.appendingPathComponent("icon").appendingPathComponent(id))
     }
 
     private func uploadParts(file: URL, id: String, size: Int,
@@ -243,7 +268,7 @@ struct LinkServerClient: Sendable {
                          progress: (@Sendable (Double) -> Void)? = nil) async throws -> [String: Any] {
         var request = URLRequest(url: base.appendingPathComponent(path), timeoutInterval: 300)
         request.httpMethod = method
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue(authHeader, forHTTPHeaderField: "Authorization")
         if let json {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: json)

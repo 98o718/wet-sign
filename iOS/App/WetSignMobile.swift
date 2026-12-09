@@ -228,7 +228,7 @@ private struct SignScreen: View {
                             .accessibilityHidden(true)
                     }
                     TextField("Bundle ID", text: $model.bundleID,
-                              prompt: Text(original).foregroundColor(SigningTheme.muted))
+                              prompt: Text(original).signingPlaceholder())
                         .keyboardType(.asciiCapable)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -820,6 +820,7 @@ private struct SigningSettings: View {
     @State private var removeCredentials = false
     @State private var serverDraft = ""
     @State private var tokenDraft = ""
+    @State private var readDraft = ""
     @State private var profileDraft = ""
     @State private var profileStatus: String?
     @State private var profileFailed = false
@@ -851,6 +852,7 @@ private struct SigningSettings: View {
             .onAppear {
                 serverDraft = LinkServerSettings.serverURL?.absoluteString ?? ""
                 tokenDraft = LinkServerSettings.uploadToken ?? ""
+                readDraft = LinkServerSettings.readToken ?? ""
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 saveAction.background(SigningTheme.canvas)
@@ -884,7 +886,7 @@ private struct SigningSettings: View {
             credentialRow("Certificate", file: model.credentials.certificate, formats: ".p12 or .pfx", kind: .certificate)
             credentialRow("Provisioning profile", file: model.credentials.profile, formats: ".mobileprovision", kind: .profile)
             LabeledContent("Password") {
-                SecureField("Certificate password", text: $model.credentials.password, prompt: Text("Optional"))
+                SecureField("Certificate password", text: $model.credentials.password, prompt: Text("Optional").signingPlaceholder())
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .multilineTextAlignment(.trailing)
@@ -904,7 +906,7 @@ private struct SigningSettings: View {
 
     private var prefixSection: some View {
         Section {
-            TextField("Bundle ID prefix", text: $prefix, prompt: Text("com.example."))
+            TextField("Bundle ID prefix", text: $prefix, prompt: Text("com.example.").signingPlaceholder())
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.asciiCapable)
@@ -925,24 +927,27 @@ private struct SigningSettings: View {
 
     private var linkServerSection: some View {
         Section {
-            TextField("Link server", text: $serverDraft, prompt: Text("https://share.example.com"))
+            TextField("Link server", text: $serverDraft, prompt: Text("https://share.example.com").signingPlaceholder())
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
                 .font(.body.monospaced())
                 .accessibilityLabel("Link server")
-            SecureField("Upload token", text: $tokenDraft, prompt: Text("For link sharing"))
+            SecureField("Upload token", text: $tokenDraft, prompt: Text("For link sharing").signingPlaceholder())
                 .accessibilityLabel("Upload token")
+            SecureField("Read token", text: $readDraft, prompt: Text("For browsing and installing").signingPlaceholder())
+                .accessibilityLabel("Read token")
             Button("Save Server Settings") {
                 LinkServerSettings.serverURL = LinkServerSettings.normalized(serverDraft)
                 LinkServerSettings.setUploadToken(tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines))
+                LinkServerSettings.setReadToken(readDraft.trimmingCharacters(in: .whitespacesAndNewlines))
             }
             .disabled(!validServer)
         } header: {
             Text("Link server")
         } footer: {
             Text(validServer
-                 ? "Used for install manifests and link sharing. Leave blank to use api.palera.in for local installs."
+                 ? "Used for install manifests, link sharing, and the Apps tab. Required for Install and Share Link."
                  : "Enter a valid https:// address.")
                 .foregroundStyle(validServer ? SigningTheme.muted : SigningTheme.error)
         }
@@ -956,7 +961,7 @@ private struct SigningSettings: View {
             Button { copyProfile(includeToken: false) } label: {
                 Label("Copy Reader Config (no token)", systemImage: "person.2")
             }
-            TextField("Paste config", text: $profileDraft, prompt: Text("Base64 configuration"))
+            TextField("Paste config", text: $profileDraft, prompt: Text("Base64 configuration").signingPlaceholder())
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .font(.footnote.monospaced())
@@ -992,6 +997,7 @@ private struct SigningSettings: View {
             profileDraft = ""
             serverDraft = LinkServerSettings.serverURL?.absoluteString ?? ""
             tokenDraft = LinkServerSettings.uploadToken ?? ""
+            readDraft = LinkServerSettings.readToken ?? ""
             profileStatus = "Configuration applied."
             profileFailed = false
         } else {

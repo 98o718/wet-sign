@@ -47,9 +47,12 @@ npx wrangler login
 Откроется браузер → нажмите **Allow**. Всё. Дальше деплой делаю я 🤖:
 
 ```sh
+cp wrangler.example.toml wrangler.toml   # локальный, в git не попадает; впишите свой домен
 npx wrangler r2 bucket create wet-sign-ipas
 openssl rand -hex 32                     # генерирую UPLOAD_TOKEN
 npx wrangler secret put UPLOAD_TOKEN     # сохраняю токен в Worker
+openssl rand -hex 32                     # генерирую READ_TOKEN
+npx wrangler secret put READ_TOKEN       # токен на чтение
 npx wrangler deploy                      # деплой
 ```
 
@@ -97,14 +100,16 @@ npx wrangler deploy                      # деплой
 
 **macOS**: Settings → **Install link server**:
 - URL: `https://share.example.com`
-- Upload token: `<токен>`
+- Upload token: `<токен записи>`
+- Read token: `<токен чтения>`
 
-**iOS**: Settings → **Link server**: те же URL и токен → **Save Server Settings**.
+**iOS**: Settings → **Link server**: те же значения → **Save Server Settings**.
 
 Или проще: Settings → **Configuration profile** → вставьте b64-строку → **Apply Config**.
 
 **Раздача другим пользователям:**
 1. На своём устройстве: Settings → Configuration profile → **Copy Reader Config**.
+   Reader-профиль содержит только read-токен: просмотр и установка есть, загрузки нет.
 2. Отправьте строку получателю (мессенджер/почта).
 3. Получатель: Settings → Configuration profile → вставить → **Apply Config**.
 4. У него вкладка Apps работает (просмотр/установка), загрузки нет — токена у него нет.
