@@ -164,7 +164,7 @@ private struct AirDropAnchor: NSViewRepresentable {
 }
 
 /// Monochrome AirDrop radar glyph, transcribed 1:1 from Resources/AirDropGlyph.svg
-/// (64×64 viewBox: arcs r26/18/10 centered at (32,31), stroke 3.5, dot r2.7).
+/// (bold: 64×64 viewBox, arcs r24/r12, stroke 5.5, dot r3.4 at (32,31)).
 private struct AirDropGlyph: View {
     var body: some View {
         GeometryReader { geometry in
@@ -172,9 +172,9 @@ private struct AirDropGlyph: View {
             let unit = side / 64
             ZStack {
                 AirDropRings()
-                    .stroke(style: StrokeStyle(lineWidth: 3.5 * unit, lineCap: .round))
+                    .stroke(style: StrokeStyle(lineWidth: 5.5 * unit, lineCap: .round))
                 Circle()
-                    .frame(width: 5.4 * unit, height: 5.4 * unit)
+                    .frame(width: 6.8 * unit, height: 6.8 * unit)
                     .offset(y: -unit)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -186,14 +186,20 @@ private struct AirDropRings: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()
         let unit = min(rect.width, rect.height) / 64
-        let center = CGPoint(x: rect.midX, y: rect.midY - unit)
-        for radius in [26.0, 18.0, 10.0] {
-            let r = radius * unit
+        // (radius, endpoint y, half chord) per arc, from the SVG path data.
+        let arcs: [(r: Double, y: Double, half: Double)] = [(24, 50.5, 14), (12, 40.5, 8)]
+        for arc in arcs {
+            let radius = arc.r * unit
+            let half = arc.half * unit
+            let endpointY = arc.y * unit
+            let center = CGPoint(x: rect.midX, y: endpointY - sqrt(radius * radius - half * half))
+            let start = atan2(endpointY - center.y, -half)
+            let end = atan2(endpointY - center.y, half)
             // Each arc is its own subpath (SVG "M … A …"); without the move, addArc
             // would connect consecutive arcs with a straight chord across the notch.
-            path.move(to: CGPoint(x: center.x + r * cos(2 * .pi / 3), y: center.y + r * sin(2 * .pi / 3)))
-            path.addArc(center: center, radius: r,
-                        startAngle: .radians(2 * .pi / 3), endAngle: .radians(.pi / 3 + 2 * .pi),
+            path.move(to: CGPoint(x: center.x - half, y: endpointY))
+            path.addArc(center: center, radius: radius,
+                        startAngle: .radians(start), endAngle: .radians(end + 2 * .pi),
                         clockwise: false)
         }
         return path
