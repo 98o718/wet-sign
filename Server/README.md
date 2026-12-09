@@ -81,6 +81,8 @@ than KV because R2 is strongly consistent — a freshly uploaded app appears in 
 
 - `GET /api/apps` — public list of permanent apps (name, version, bundle ID, size, date, icon flag).
   The iOS Apps tab reads it without a token; keep it open or gate it at the network level.
+- Permanent apps are unique per bundle ID: uploading a newer (or equal) version replaces the
+  stored entry; uploading an older version is rejected with 409 so the newest version stays.
 - `PUT /api/links/:id/icon` (token) — attach a PNG icon (≤2 MB); served at `GET /icon/:id`,
   shown on the install page and in the Apps tab. Removed together with the app.
 - Upload and delete still require the `UPLOAD_TOKEN`, so only the owner can publish or

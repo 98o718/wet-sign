@@ -236,6 +236,46 @@ async function createLink(request: Request, env: Env): Promise<Response> {
   return json({ id, uploadId: upload?.uploadId ?? null, expires: link.expires });
 }
 
+function compareVersions(a: string, b: string): number {
+  const pa = a.split(".").map((s) => parseInt(s, 10));
+  const pb = b.split(".").map((s) => parseInt(s, 10));
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] ?? 0;
+    const y = pb[i] ?? 0;
+    if (Number.isNaN(x) || Number.isNaN(y)) return a.localeCompare(b);
+    if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+// Permanent apps are unique per bundle ID: a newer (or equal) upload replaces the
+// stored entry; an older upload is discarded so the newer version always stays.
+async function dedupeApp(env: Env, key: string, id: string, link: LinkRecord): Promise<string | null> {
+  let cursor: string | undefined;
+  do {
+    const list = await env.IPA.list({ prefix: "meta/app:", cursor });
+    for (const entry of list.objects) {
+      const otherId = entry.key.slice("meta/app:".length);
+      if (otherId === id) continue;
+      const object = await env.IPA.get(entry.key);
+      if (!object) continue;
+      const other = JSON.parse(await object.text()) as LinkRecord;
+      if (other.status !== "live" || other.bundleID !== link.bundleID) continue;
+      if (compareVersions(link.version, other.version) < 0) {
+        await env.IPA.delete(id);
+        await env.IPA.delete("icon/" + id);
+        await env.IPA.delete(key);
+        return other.version;
+      }
+      await env.IPA.delete(otherId);
+      await env.IPA.delete("icon/" + otherId);
+      await env.IPA.delete(entry.key);
+    }
+    cursor = list.truncated ? list.cursor : undefined;
+  } while (cursor);
+  return null;
+}
+
 async function putWholeFile(request: Request, env: Env, url: URL, id: string): Promise<Response> {
   if (!authorized(request, env)) return json({ error: "Unauthorized" }, 401);
   const found = await find(env, id);
@@ -248,6 +288,10 @@ async function putWholeFile(request: Request, env: Env, url: URL, id: string): P
   await env.IPA.put(id, request.body as ReadableStream, {
     httpMetadata: { contentType: "application/octet-stream" },
   });
+  if (found.link.permanent) {
+    const newer = await dedupeApp(env, found.key, id, found.link);
+    if (newer) return json({ error: `A newer version (${newer}) is already in Apps.` }, 409);
+  }
   found.link.status = "live";
   if (!found.link.permanent) found.link.expires = Date.now() + ttlHours(env) * 3_600_000;
   delete found.link.uploadId;
@@ -316,6 +360,10 @@ async function completeLink(request: Request, env: Env, url: URL, id: string): P
   if (parts.length === 0) return json({ error: "No parts" }, 400);
   const multipart = await env.IPA.resumeMultipartUpload(id, found.link.uploadId);
   await multipart.complete(parts);
+  if (found.link.permanent) {
+    const newer = await dedupeApp(env, found.key, id, found.link);
+    if (newer) return json({ error: `A newer version (${newer}) is already in Apps.` }, 409);
+  }
   found.link.status = "live";
   if (!found.link.permanent) found.link.expires = Date.now() + ttlHours(env) * 3_600_000;
   delete found.link.uploadId;

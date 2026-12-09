@@ -291,7 +291,8 @@ struct LinkServerClient: Sendable {
             throw LinkServerError(message: "The link server did not respond.")
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw LinkServerError(message: Self.message(for: http.statusCode))
+            let detail = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            throw LinkServerError(message: (detail?["error"] as? String) ?? Self.message(for: http.statusCode))
         }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
