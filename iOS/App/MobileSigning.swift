@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 struct MobileFailure: LocalizedError {
     var message: String
@@ -31,7 +32,13 @@ struct MobileIPA: Sendable {
         let iconLength = iconBytes.withUnsafeMutableBufferPointer { buffer in
             wet_sign_read_ipa_icon(url.path, buffer.baseAddress, buffer.count)
         }
-        self.icon = iconLength > 0 ? Data(bytes: iconBytes, count: Int(iconLength)) : nil
+        if iconLength > 0 {
+            let raw = Data(bytes: iconBytes, count: Int(iconLength))
+            // Xcode stores icons in Apple's CgBI PNG variant, which browsers cannot decode.
+            self.icon = UIImage(data: raw)?.pngData() ?? raw
+        } else {
+            self.icon = nil
+        }
     }
 }
 

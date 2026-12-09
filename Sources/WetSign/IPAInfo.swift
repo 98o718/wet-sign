@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 enum IPAInfo {
@@ -43,6 +44,12 @@ enum IPAInfo {
         guard let best = candidates.max(by: { scale($0) < scale($1) }),
               let data = unzip(["-p", ipa.path, best], limit: 4 * 1024 * 1024),
               data.starts(with: [0x89, 0x50, 0x4E, 0x47]) else { return nil }
+        // Xcode stores icons in Apple's CgBI PNG variant, which browsers cannot decode.
+        // Re-encode through ImageIO so uploads and install pages get a standard PNG.
+        if let rep = NSBitmapImageRep(data: data),
+           let standard = rep.representation(using: .png, properties: [:]) {
+            return standard
+        }
         return data
     }
 
