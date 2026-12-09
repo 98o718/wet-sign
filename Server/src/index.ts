@@ -17,6 +17,7 @@ interface LinkRecord {
   uploadId?: string;
   created: number;
   expires: number;
+  permanent?: boolean;
 }
 
 // Stay under the Workers Free plan's 100 MB request body limit.
@@ -31,6 +32,8 @@ export default {
       if (path === "/genPlist" && request.method === "GET") return genPlist(url);
 
       if (path === "/api/links" && request.method === "POST") return await createLink(request, env);
+
+      if (path === "/api/apps" && request.method === "GET") return await listApps(env);
 
       const part = path.match(new RegExp(`^/api/links/(${ID_PATTERN})/parts/(\\d+)$`));
       if (part && request.method === "PUT") return await uploadPart(request, env, part[1], Number(part[2]));
@@ -84,9 +87,12 @@ function ttlHours(env: Env): number {
   return Number.isFinite(hours) && hours > 0 ? hours : 24;
 }
 
-async function record(env: Env, id: string): Promise<LinkRecord | null> {
-  const raw = await env.LINKS.get(`link:${id}`);
-  return raw ? (JSON.parse(raw) as LinkRecord) : null;
+async function find(env: Env, id: string): Promise<{ key: string; link: LinkRecord } | null> {
+  for (const prefix of ["link:", "app:"]) {
+    const raw = await env.LINKS.get(prefix + id);
+    if (raw) return { key: prefix + id, link: JSON.parse(raw) as LinkRecord };
+  }
+  return null;
 }
 
 function esc(text: string): string {
@@ -147,7 +153,7 @@ function genPlist(url: URL): Response {
 
 async function createLink(request: Request, env: Env): Promise<Response> {
   if (!authorized(request, env)) return json({ error: "Unauthorized" }, 401);
-  let meta: { name?: string; version?: string; bundleID?: string; size?: number; mode?: string };
+  let meta: { name?: string; version?: string; bundleID?: string; size?: number; mode?: string; permanent?: boolean };
   try {
     meta = await request.json();
   } catch {
@@ -158,6 +164,7 @@ async function createLink(request: Request, env: Env): Promise<Response> {
     return json({ error: "Invalid metadata" }, 400);
   }
   const id = crypto.randomUUID();
+  const permanent = meta.permanent === true;
   // Small files go through a single PUT; only large files need a multipart upload.
   const upload = meta.mode === "multipart"
     ? await env.IPA.createMultipartUpload(id, { httpMetadata: { contentType: "application/octet-stream" } })
@@ -171,37 +178,38 @@ async function createLink(request: Request, env: Env): Promise<Response> {
     size,
     uploadId: upload?.uploadId,
     created: now,
-    expires: now + ttlHours(env) * 3_600_000,
+    expires: permanent ? Number.MAX_SAFE_INTEGER : now + ttlHours(env) * 3_600_000,
+    permanent: permanent || undefined,
   };
-  await env.LINKS.put(`link:${id}`, JSON.stringify(link));
+  await env.LINKS.put((permanent ? "app:" : "link:") + id, JSON.stringify(link));
   return json({ id, uploadId: upload?.uploadId ?? null, expires: link.expires });
 }
 
 async function putWholeFile(request: Request, env: Env, url: URL, id: string): Promise<Response> {
   if (!authorized(request, env)) return json({ error: "Unauthorized" }, 401);
-  const link = await record(env, id);
-  if (!link || link.status !== "uploading") return json({ error: "Unknown link" }, 404);
+  const found = await find(env, id);
+  if (!found || found.link.status !== "uploading") return json({ error: "Unknown link" }, 404);
   const length = Number(request.headers.get("Content-Length"));
   if (!Number.isFinite(length) || length <= 0 || length > CHUNK_LIMIT) {
     return json({ error: "File must be 1 byte to 90 MB; use multipart for larger files" }, 413);
   }
-  if (length !== link.size) return json({ error: "Size mismatch" }, 400);
+  if (length !== found.link.size) return json({ error: "Size mismatch" }, 400);
   await env.IPA.put(id, request.body as ReadableStream, {
     httpMetadata: { contentType: "application/octet-stream" },
   });
-  link.status = "live";
-  link.expires = Date.now() + ttlHours(env) * 3_600_000;
-  delete link.uploadId;
-  await env.LINKS.put(`link:${id}`, JSON.stringify(link), {
+  found.link.status = "live";
+  if (!found.link.permanent) found.link.expires = Date.now() + ttlHours(env) * 3_600_000;
+  delete found.link.uploadId;
+  await env.LINKS.put(found.key, JSON.stringify(found.link), found.link.permanent ? undefined : {
     expirationTtl: Math.ceil(ttlHours(env) * 3600) + 3600,
   });
-  return json({ url: `${url.origin}/i/${id}`, expires: link.expires });
+  return json({ url: `${url.origin}/i/${id}`, expires: found.link.expires });
 }
 
 async function uploadPart(request: Request, env: Env, id: string, partNumber: number): Promise<Response> {
   if (!authorized(request, env)) return json({ error: "Unauthorized" }, 401);
-  const link = await record(env, id);
-  if (!link || link.status !== "uploading" || !link.uploadId) return json({ error: "Unknown link" }, 404);
+  const found = await find(env, id);
+  if (!found || found.link.status !== "uploading" || !found.link.uploadId) return json({ error: "Unknown link" }, 404);
   if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10_000) {
     return json({ error: "Invalid part number" }, 400);
   }
@@ -209,14 +217,14 @@ async function uploadPart(request: Request, env: Env, id: string, partNumber: nu
   if (!Number.isFinite(length) || length <= 0 || length > CHUNK_LIMIT) {
     return json({ error: "Part must be 1 byte to 90 MB" }, 413);
   }
-  const part = await env.IPA.uploadPart(id, link.uploadId, partNumber, request.body as ReadableStream);
+  const part = await env.IPA.uploadPart(id, found.link.uploadId, partNumber, request.body as ReadableStream);
   return json({ partNumber, etag: part.etag });
 }
 
 async function completeLink(request: Request, env: Env, url: URL, id: string): Promise<Response> {
   if (!authorized(request, env)) return json({ error: "Unauthorized" }, 401);
-  const link = await record(env, id);
-  if (!link || link.status !== "uploading" || !link.uploadId) return json({ error: "Unknown link" }, 404);
+  const found = await find(env, id);
+  if (!found || found.link.status !== "uploading" || !found.link.uploadId) return json({ error: "Unknown link" }, 404);
   let body: { parts?: { partNumber: number; etag: string }[] };
   try {
     body = await request.json();
@@ -227,37 +235,62 @@ async function completeLink(request: Request, env: Env, url: URL, id: string): P
     .filter((p) => Number.isInteger(p.partNumber) && p.partNumber >= 1 && typeof p.etag === "string")
     .sort((a, b) => a.partNumber - b.partNumber);
   if (parts.length === 0) return json({ error: "No parts" }, 400);
-  await env.IPA.completeMultipartUpload(id, link.uploadId, parts);
-  link.status = "live";
-  link.expires = Date.now() + ttlHours(env) * 3_600_000;
-  delete link.uploadId;
-  await env.LINKS.put(`link:${id}`, JSON.stringify(link), {
+  await env.IPA.completeMultipartUpload(id, found.link.uploadId, parts);
+  found.link.status = "live";
+  if (!found.link.permanent) found.link.expires = Date.now() + ttlHours(env) * 3_600_000;
+  delete found.link.uploadId;
+  await env.LINKS.put(found.key, JSON.stringify(found.link), found.link.permanent ? undefined : {
     expirationTtl: Math.ceil(ttlHours(env) * 3600) + 3600,
   });
-  return json({ url: `${url.origin}/i/${id}`, expires: link.expires });
+  return json({ url: `${url.origin}/i/${id}`, expires: found.link.expires });
 }
 
 async function deleteLink(request: Request, env: Env, id: string): Promise<Response> {
   if (!authorized(request, env)) return json({ error: "Unauthorized" }, 401);
-  const link = await record(env, id);
-  if (!link) return new Response(null, { status: 204 });
-  if (link.status === "uploading" && link.uploadId) {
+  const found = await find(env, id);
+  if (!found) return new Response(null, { status: 204 });
+  if (found.link.status === "uploading" && found.link.uploadId) {
     try {
-      await env.IPA.abortMultipartUpload(id, link.uploadId);
+      await env.IPA.abortMultipartUpload(id, found.link.uploadId);
     } catch {
       // The multipart upload may already be gone.
     }
   } else {
     await env.IPA.delete(id);
   }
-  await env.LINKS.delete(`link:${id}`);
+  await env.LINKS.delete(found.key);
   return new Response(null, { status: 204 });
 }
 
+async function listApps(env: Env): Promise<Response> {
+  const apps: { id: string; name: string; version: string; bundleID: string; size: number; created: number }[] = [];
+  let cursor: string | undefined;
+  do {
+    const list = await env.LINKS.list({ prefix: "app:", cursor });
+    for (const key of list.keys) {
+      const raw = await env.LINKS.get(key.name);
+      if (!raw) continue;
+      const link = JSON.parse(raw) as LinkRecord;
+      if (link.status !== "live") continue;
+      apps.push({
+        id: key.name.slice("app:".length),
+        name: link.name,
+        version: link.version,
+        bundleID: link.bundleID,
+        size: link.size,
+        created: link.created,
+      });
+    }
+    cursor = list.list_complete ? undefined : list.cursor;
+  } while (cursor);
+  apps.sort((a, b) => b.created - a.created);
+  return json({ apps });
+}
+
 async function liveRecord(env: Env, id: string): Promise<LinkRecord | null> {
-  const link = await record(env, id);
-  if (!link || link.status !== "live" || link.expires < Date.now()) return null;
-  return link;
+  const found = await find(env, id);
+  if (!found || found.link.status !== "live" || found.link.expires < Date.now()) return null;
+  return found.link;
 }
 
 async function installPage(env: Env, url: URL, id: string): Promise<Response> {
@@ -296,7 +329,9 @@ h1{font-size:24px;margin:0 0 6px}
 <a class="install" href="${esc(handoff)}">Install</a>
 <br><img class="qr" src="/q/${id}" width="164" height="164" alt="QR code linking to this install page">
 <p class="scan">Scan to open this page on your iPhone</p>
-<p class="note">This temporary link expires ${new Date(link.expires).toUTCString()}. Installation requires a device registered in the app's provisioning profile.</p></main></html>`;
+<p class="note">${link.permanent
+    ? "This link stays available until the owner removes it."
+    : `This temporary link expires ${new Date(link.expires).toUTCString()}.`} Installation requires a device registered in the app's provisioning profile.</p></main></html>`;
   return new Response(html, { headers });
 }
 

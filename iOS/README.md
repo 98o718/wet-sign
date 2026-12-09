@@ -10,6 +10,19 @@ Wet Sign for iOS is a separate native app for iPhone and iPad running iOS 16 or 
 
 By default the manifest service is `api.palera.in`. Set your own service in **Settings → Link server** — the bundled [Wet Sign link server](../Server/README.md) (Cloudflare Worker, free plan) implements the same contract and also hosts shareable install links. The upload token enables **Share Link**; links expire after 24 hours, and installation still requires a device registered in the provisioning profile.
 
+## Apps tab
+
+The **Apps** tab lists permanently stored apps from the configured link server. Anyone with the server address can browse and install; only the owner (with the upload token) can add or remove apps. Tap **+** to upload a signed IPA — apps stay available until the owner removes them. Each row has **Install** and **Share** actions.
+
+## Configuration profiles
+
+In **Settings → Configuration profile** you can copy the current settings as a base64 string and apply a pasted one:
+
+- **Copy Full Config** includes the upload token — use it only on your own devices.
+- **Copy Reader Config** omits the token — send it to other users so they can browse and install apps without upload access.
+
+Applying a profile replaces the current server settings.
+
 ## Build
 
 Open `WetSignMobile.xcodeproj` in Xcode with the iOS SDK installed. In **Signing & Capabilities**, select your development team and set a custom bundle ID for Wet Sign if needed. Select a connected iPhone and run the **WetSignMobile** scheme. Xcode signs the Wet Sign app separately from the IPA files that Wet Sign processes.

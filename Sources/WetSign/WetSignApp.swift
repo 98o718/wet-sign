@@ -171,6 +171,9 @@ private struct SigningSettings: View {
     @State private var tokenDraft = ""
     @State private var tunnelHostDraft = ""
     @State private var tunnelTokenDraft = ""
+    @State private var profileDraft = ""
+    @State private var profileStatus: String?
+    @State private var profileFailed = false
     @FocusState private var prefixFocused: Bool
 
     private var validPrefix: Bool { BundleID.normalizedPrefix(draft) != nil }
@@ -187,6 +190,7 @@ private struct SigningSettings: View {
             prefixField
             linkServerField
             tunnelField
+            profileField
 
             HStack(spacing: 8) {
                 Spacer()
@@ -310,6 +314,68 @@ private struct SigningSettings: View {
         }
         .padding(16)
         .signingSurface()
+    }
+
+    private var profileField: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Configuration profile")
+                .font(.subheadline.weight(.semibold))
+                .accessibilityHidden(true)
+            HStack(spacing: 7) {
+                Button("Copy Full Config") { copyProfile(includeToken: true) }
+                    .macSigningButton(appearance: .quiet)
+                    .help("Copy settings including the upload token — keep it private")
+                Button("Copy Reader Config") { copyProfile(includeToken: false) }
+                    .macSigningButton(appearance: .quiet)
+                    .help("Copy settings without the upload token, for other users")
+            }
+            HStack(spacing: 7) {
+                TextField("Paste config", text: $profileDraft,
+                          prompt: Text("Base64 configuration").foregroundColor(SigningTheme.muted))
+                    .textFieldStyle(.plain)
+                    .font(.system(.footnote, design: .monospaced))
+                    .padding(.horizontal, 10)
+                    .frame(height: 34)
+                    .signingSurface(radius: SigningTheme.controlRadius, fill: SigningTheme.input)
+                    .macPointerFeedback(in: RoundedRectangle(cornerRadius: SigningTheme.controlRadius))
+                Button("Apply") { applyProfile() }
+                    .macSigningButton()
+                    .disabled(profileDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            Text(profileStatus ?? "Full config includes the upload token. Reader config lets others browse and install apps without upload access. Applying replaces the current server settings.")
+                .font(.footnote)
+                .foregroundStyle(profileFailed ? SigningTheme.error : (profileStatus == nil ? SigningTheme.muted : SigningTheme.success))
+                .lineLimit(3, reservesSpace: true)
+        }
+        .padding(16)
+        .signingSurface()
+    }
+
+    private func copyProfile(includeToken: Bool) {
+        guard let encoded = LinkConfigCodec.export(includeToken: includeToken) else {
+            profileStatus = "Could not encode the settings."
+            profileFailed = true
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(encoded, forType: .string)
+        profileStatus = includeToken ? "Full config copied." : "Reader config copied."
+        profileFailed = false
+    }
+
+    private func applyProfile() {
+        if LinkConfigCodec.apply(profileDraft) {
+            profileDraft = ""
+            serverDraft = LinkServerSettings.serverURL?.absoluteString ?? ""
+            tokenDraft = LinkServerSettings.uploadToken ?? ""
+            tunnelHostDraft = LinkServerSettings.tunnelHostname ?? ""
+            tunnelTokenDraft = LinkServerSettings.tunnelToken ?? ""
+            profileStatus = "Configuration applied."
+            profileFailed = false
+        } else {
+            profileStatus = "Invalid configuration string."
+            profileFailed = true
+        }
     }
 
     private func save() {

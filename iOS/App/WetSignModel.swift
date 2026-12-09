@@ -268,3 +268,85 @@ final class WetSignModel: ObservableObject {
         installStatus = status
     }
 }
+
+@MainActor
+final class AppsModel: ObservableObject {
+    @Published private(set) var apps: [ServerApp] = []
+    @Published private(set) var loading = false
+    @Published private(set) var loadError: String?
+    @Published private(set) var uploading = false
+    @Published private(set) var uploadProgress: Double = 0
+    @Published private(set) var uploadError: String?
+    @Published var installStatus: String?
+
+    var serverURL: URL? { LinkServerSettings.serverURL }
+    var isOwner: Bool { serverURL != nil && !(LinkServerSettings.uploadToken ?? "").isEmpty }
+
+    private var client: LinkServerClient? {
+        guard let base = serverURL else { return nil }
+        return LinkServerClient(base: base, token: LinkServerSettings.uploadToken ?? "")
+    }
+
+    func load() async {
+        guard let client else {
+            apps = []
+            loadError = nil
+            return
+        }
+        loading = true
+        loadError = nil
+        defer { loading = false }
+        do {
+            apps = try await client.listApps()
+        } catch {
+            loadError = (error as? LinkServerError)?.message ?? error.localizedDescription
+        }
+    }
+
+    func upload(_ source: URL) async {
+        guard let base = serverURL, let token = LinkServerSettings.uploadToken, !token.isEmpty else { return }
+        uploading = true
+        uploadProgress = 0
+        uploadError = nil
+        defer { uploading = false }
+        do {
+            let ipa = try await Task.detached(priority: .userInitiated) { try MobileSigning.importIPA(source) }.value
+            defer { try? FileManager.default.removeItem(at: ipa.url.deletingLastPathComponent()) }
+            let client = LinkServerClient(base: base, token: token)
+            let metadata = AppMetadata(bundleID: ipa.bundleID, name: ipa.name, version: ipa.version)
+            _ = try await client.upload(file: ipa.url, metadata: metadata, permanent: true) { [weak self] fraction in
+                Task { @MainActor in self?.uploadProgress = fraction }
+            }
+            await load()
+        } catch {
+            uploadError = (error as? LinkServerError)?.message ?? error.localizedDescription
+        }
+    }
+
+    func remove(_ app: ServerApp) async {
+        guard let client, isOwner else { return }
+        do {
+            try await client.delete(id: app.id)
+            apps.removeAll { $0.id == app.id }
+        } catch {
+            loadError = (error as? LinkServerError)?.message ?? error.localizedDescription
+        }
+    }
+
+    func install(_ app: ServerApp) {
+        guard let client else { return }
+        installStatus = nil
+        guard let handoff = InstallManifest.installerURL(manifest: client.manifestURL(for: app.id)) else { return }
+        UIApplication.shared.open(handoff) { [weak self] opened in
+            Task { @MainActor in
+                if !opened {
+                    self?.installStatus = "iOS did not open the installer. Share the link and open it in Safari."
+                }
+            }
+        }
+    }
+
+    func pageURL(_ app: ServerApp) -> URL? {
+        client?.pageURL(for: app.id)
+    }
+}

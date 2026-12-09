@@ -53,9 +53,30 @@ and cannot complete an Access login; those paths stay protected by unguessable l
 ## App configuration
 
 - **macOS**: Settings → Install link server → URL + upload token. **Share Link** then
-  uploads the IPA and returns a link that keeps working when the Mac is offline.
+  uploads the IPA and returns a link that expires after 24 hours.
 - **iOS**: Settings → Link server → URL + upload token. The URL is also used for local
   install manifests. Leave it blank to keep using `api.palera.in` for local installs.
+
+## Permanent apps (iOS Apps tab)
+
+Uploads with `"permanent": true` are stored under the `app:` KV prefix and **never expire**
+(the hourly cleanup only touches temporary `link:` entries).
+
+- `GET /api/apps` — public list of permanent apps (name, version, bundle ID, size, date).
+  The iOS Apps tab reads it without a token; keep it open or gate it at the network level.
+- Upload and delete still require the `UPLOAD_TOKEN`, so only the owner can publish or
+  remove apps. Other users browse and install.
+- Install pages, manifests, and files work through the same `/i/`, `/m/`, `/f/` routes.
+
+## Configuration profiles (base64)
+
+Both apps can export their settings as a base64 JSON profile and apply a pasted profile:
+
+- **Full config** includes the upload token — for the owner's own devices.
+- **Reader config** omits the token — for other users; applying it removes upload access.
+
+Payload: `{"v":1,"server":"https://…","token":"…","prefix":"…","tunnelHost":"…","tunnelToken":"…"}`
+(optional fields omitted). Applying a profile replaces the current server settings.
 
 ## Named tunnel (optional, macOS only)
 

@@ -13,6 +13,61 @@ struct LinkServerError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+struct ServerApp: Sendable, Identifiable {
+    let id: String
+    let name: String
+    let version: String
+    let bundleID: String
+    let size: Int
+    let created: Date
+}
+
+/// A base64 configuration profile for moving server settings between devices.
+/// The full profile includes the upload token; the reader profile omits it.
+struct LinkConfigProfile: Codable {
+    var v: Int = 1
+    var server: String?
+    var token: String?
+    var prefix: String?
+    var tunnelHost: String?
+    var tunnelToken: String?
+}
+
+enum LinkConfigCodec {
+    static func export(includeToken: Bool) -> String? {
+        var profile = LinkConfigProfile()
+        profile.server = LinkServerSettings.serverURL?.absoluteString
+        profile.prefix = UserDefaults.standard.string(forKey: BundleID.prefixPreferenceKey)
+        profile.tunnelHost = LinkServerSettings.tunnelHostname
+        if includeToken {
+            profile.token = LinkServerSettings.uploadToken
+            profile.tunnelToken = LinkServerSettings.tunnelToken
+        }
+        guard let data = try? JSONEncoder().encode(profile) else { return nil }
+        return data.base64EncodedString()
+    }
+
+    static func apply(_ base64: String) -> Bool {
+        let trimmed = base64.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let data = Data(base64Encoded: trimmed),
+              let profile = try? JSONDecoder().decode(LinkConfigProfile.self, from: data),
+              profile.v == 1 else { return false }
+        if let server = profile.server, !server.isEmpty {
+            guard let url = LinkServerSettings.normalized(server) else { return false }
+            LinkServerSettings.serverURL = url
+        } else {
+            LinkServerSettings.serverURL = nil
+        }
+        LinkServerSettings.setUploadToken(profile.token)
+        LinkServerSettings.tunnelHostname = profile.tunnelHost
+        LinkServerSettings.setTunnelToken(profile.tunnelToken)
+        if let prefix = profile.prefix {
+            UserDefaults.standard.set(prefix, forKey: BundleID.prefixPreferenceKey)
+        }
+        return true
+    }
+}
+
 enum LinkServerSettings {
     static let urlKey = "LinkServerURL"
     static let tunnelHostKey = "LinkTunnelHostname"
@@ -84,7 +139,7 @@ struct LinkServerClient: Sendable {
     static let singleShotLimit = 64 * 1024 * 1024
     static let chunkSize = 32 * 1024 * 1024
 
-    func upload(file: URL, metadata: AppMetadata,
+    func upload(file: URL, metadata: AppMetadata, permanent: Bool = false,
                 linkID: @escaping @Sendable (String) -> Void = { _ in },
                 progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
         let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
@@ -95,6 +150,7 @@ struct LinkServerClient: Sendable {
             "bundleID": metadata.bundleID, "size": size,
         ]
         if multipart { fields["mode"] = "multipart" }
+        if permanent { fields["permanent"] = true }
         let created = try await request("POST", "api/links", json: fields)
         guard let id = created["id"] as? String else {
             throw LinkServerError(message: "The link server returned an unexpected response.")
@@ -116,6 +172,28 @@ struct LinkServerClient: Sendable {
 
     func delete(id: String) async throws {
         _ = try await request("DELETE", "api/links/\(id)")
+    }
+
+    func listApps() async throws -> [ServerApp] {
+        let response = try await request("GET", "api/apps")
+        guard let entries = response["apps"] as? [[String: Any]] else {
+            throw LinkServerError(message: "The link server returned an unexpected response.")
+        }
+        return entries.compactMap { entry in
+            guard let id = entry["id"] as? String, let name = entry["name"] as? String,
+                  let version = entry["version"] as? String, let bundleID = entry["bundleID"] as? String,
+                  let size = entry["size"] as? Int else { return nil }
+            let created = (entry["created"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? Date()
+            return ServerApp(id: id, name: name, version: version, bundleID: bundleID, size: size, created: created)
+        }
+    }
+
+    func pageURL(for id: String) -> URL {
+        base.appendingPathComponent("i").appendingPathComponent(id)
+    }
+
+    func manifestURL(for id: String) -> URL {
+        base.appendingPathComponent("m").appendingPathComponent(id)
     }
 
     private func uploadParts(file: URL, id: String, size: Int,

@@ -15,6 +15,8 @@ The install link is a random, unguessable address that is not indexed. It works 
 
 For links that keep working when the Mac is offline, configure **Settings → Install link server** with the bundled [link server](Server/README.md) (Cloudflare Worker + R2, free plan). **Share Link** then uploads the signed IPA and returns a link that expires after 24 hours. An optional named Cloudflare tunnel (**Settings → Cloudflare tunnel**) gives the tunnel mode a stable hostname.
 
+Settings can be moved between devices as a base64 configuration profile (**Settings → Configuration profile**): the full profile includes the upload token, the reader profile omits it so other users can browse and install apps without upload access.
+
 The default output filename is `<name>-signed.ipa`.
 
 Wet Sign saves copies of the certificate and provisioning profile, along with the password, in Keychain after a successful signing operation or when you click **Save to Keychain**. It loads the saved credentials automatically the next time you open the app. Click **Forget…** to remove the saved entry. During signing, Wet Sign stores the credential files in a private temporary directory and passes the password to zsign through standard input.

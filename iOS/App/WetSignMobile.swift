@@ -5,7 +5,21 @@ import UniformTypeIdentifiers
 @main
 struct WetSignMobile: App {
     var body: some Scene {
-        WindowGroup { SignScreen() }
+        WindowGroup { RootTabs() }
+    }
+}
+
+private struct RootTabs: View {
+    @StateObject private var model = WetSignModel()
+
+    var body: some View {
+        TabView {
+            SignScreen(model: model)
+                .tabItem { Label("Sign", systemImage: "signature") }
+            AppsScreen(model: model)
+                .tabItem { Label("Apps", systemImage: "square.grid.2x2") }
+        }
+        .tint(SigningTheme.ink)
     }
 }
 
@@ -16,7 +30,7 @@ private enum SignSheet: Identifiable {
 
 private struct SignScreen: View {
     @AppStorage(BundleID.prefixPreferenceKey) private var prefix = ""
-    @StateObject private var model = WetSignModel()
+    @ObservedObject var model: WetSignModel
     @State private var sheet: SignSheet?
     @State private var editBundleID = false
     @FocusState private var editingIdentifier: Bool
@@ -448,6 +462,167 @@ private struct SignScreen: View {
     }
 }
 
+private struct AppsScreen: View {
+    @ObservedObject var model: WetSignModel
+    @StateObject private var apps = AppsModel()
+    @State private var showSettings = false
+    @State private var pickingIPA = false
+    @State private var deleting: ServerApp?
+
+    var body: some View {
+        NavigationStack {
+            content
+                .background(SigningTheme.canvas.ignoresSafeArea())
+                .navigationTitle("Apps")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { showSettings = true } label: {
+                            Label("Settings", systemImage: "gearshape").labelStyle(.iconOnly)
+                        }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { Task { await apps.load() } } label: {
+                            Label("Refresh", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                        }
+                        .disabled(apps.loading || apps.serverURL == nil)
+                    }
+                    if apps.isOwner {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button { pickingIPA = true } label: {
+                                Label("Add App", systemImage: "plus").labelStyle(.iconOnly)
+                            }
+                            .disabled(apps.uploading)
+                        }
+                    }
+                }
+                .refreshable { await apps.load() }
+                .task { await apps.load() }
+                .onChange(of: showSettings) { showing in
+                    if !showing { Task { await apps.load() } }
+                }
+                .sheet(isPresented: $showSettings) {
+                    SigningSettings(model: model).tint(SigningTheme.ink)
+                }
+                .sheet(isPresented: $pickingIPA) {
+                    SigningFilePicker { url in Task { await apps.upload(url) } }
+                }
+                .alert("Remove this app?", isPresented: Binding(
+                    get: { deleting != nil },
+                    set: { if !$0 { deleting = nil } }
+                )) {
+                    Button("Remove", role: .destructive) {
+                        if let app = deleting { Task { await apps.remove(app) } }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Its install link will stop working for everyone.")
+                }
+        }
+        .tint(SigningTheme.ink)
+    }
+
+    @ViewBuilder private var content: some View {
+        if apps.serverURL == nil {
+            emptyState(icon: "server.rack", title: "No link server configured",
+                       detail: "Add a server in Settings or paste a configuration profile.",
+                       actionTitle: "Open Settings") { showSettings = true }
+        } else if apps.apps.isEmpty && apps.loading {
+            ProgressView("Loading apps…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let error = apps.loadError, apps.apps.isEmpty {
+            emptyState(icon: "exclamationmark.circle", title: "Could not load apps", detail: error,
+                       actionTitle: "Retry") { Task { await apps.load() } }
+        } else if apps.apps.isEmpty {
+            emptyState(icon: "square.grid.2x2", title: "No apps yet",
+                       detail: apps.isOwner
+                           ? "Tap + to upload a signed IPA. Apps stay available until you remove them."
+                           : "The owner has not published any apps yet.",
+                       actionTitle: apps.isOwner ? "Add App" : nil) { pickingIPA = true }
+        } else {
+            List {
+                if apps.uploading {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("Uploading… \(Int(apps.uploadProgress * 100))%")
+                            .font(.subheadline)
+                        Spacer(minLength: 0)
+                    }
+                }
+                if let error = apps.uploadError {
+                    Text(error).font(.footnote).foregroundStyle(SigningTheme.error)
+                }
+                if let status = apps.installStatus {
+                    Text(status).font(.footnote).foregroundStyle(SigningTheme.muted)
+                }
+                ForEach(apps.apps) { app in
+                    row(app)
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+        }
+    }
+
+    private func row(_ app: ServerApp) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                SigningGlyph(symbol: "app.badge", fill: SigningTheme.surface)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(app.name).font(.subheadline.weight(.semibold))
+                    Text("\(app.version) · \(app.bundleID)")
+                        .font(.footnote)
+                        .foregroundStyle(SigningTheme.muted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(app.size), countStyle: .file))
+                        .font(.caption)
+                        .foregroundStyle(SigningTheme.muted)
+                }
+                Spacer(minLength: 0)
+                if apps.isOwner {
+                    Button(role: .destructive) { deleting = app } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Remove \(app.name)")
+                }
+            }
+            HStack(spacing: 10) {
+                Button { apps.install(app) } label: {
+                    Label("Install", systemImage: "arrow.down.to.line")
+                }
+                .buttonStyle(SigningButtonStyle())
+                if let url = apps.pageURL(app) {
+                    ShareLink(item: url) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(SigningButtonStyle(appearance: .quiet))
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func emptyState(icon: String, title: String, detail: String,
+                            actionTitle: String?, action: @escaping () -> Void) -> some View {
+        VStack(spacing: 12) {
+            SigningGlyph(symbol: icon, size: 52, fill: SigningTheme.surface)
+            Text(title).font(.headline)
+            Text(detail)
+                .font(.footnote)
+                .foregroundStyle(SigningTheme.muted)
+                .multilineTextAlignment(.center)
+            if let actionTitle {
+                Button(actionTitle, action: action)
+                    .buttonStyle(SigningButtonStyle())
+            }
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 private struct MobileGlassButtonStyle<Outline: InsettableShape>: ButtonStyle {
     let shape: Outline
     var tint: Color? = nil
@@ -521,6 +696,9 @@ private struct SigningSettings: View {
     @State private var removeCredentials = false
     @State private var serverDraft = ""
     @State private var tokenDraft = ""
+    @State private var profileDraft = ""
+    @State private var profileStatus: String?
+    @State private var profileFailed = false
 
     private var validServer: Bool {
         serverDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -539,6 +717,7 @@ private struct SigningSettings: View {
                 credentialsSection
                 prefixSection
                 linkServerSection
+                profileSection
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
@@ -642,6 +821,58 @@ private struct SigningSettings: View {
                  ? "Used for install manifests and link sharing. Leave blank to use api.palera.in for local installs."
                  : "Enter a valid https:// address.")
                 .foregroundStyle(validServer ? SigningTheme.muted : SigningTheme.error)
+        }
+    }
+
+    private var profileSection: some View {
+        Section {
+            Button { copyProfile(includeToken: true) } label: {
+                Label("Copy Full Config (with token)", systemImage: "key")
+            }
+            Button { copyProfile(includeToken: false) } label: {
+                Label("Copy Reader Config (no token)", systemImage: "person.2")
+            }
+            TextField("Paste config", text: $profileDraft, prompt: Text("Base64 configuration"))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(.footnote.monospaced())
+                .accessibilityLabel("Paste configuration")
+            Button("Apply Config") { applyProfile() }
+                .disabled(profileDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if let profileStatus {
+                Text(profileStatus)
+                    .font(.footnote)
+                    .foregroundStyle(profileFailed ? SigningTheme.error : SigningTheme.success)
+            }
+        } header: {
+            Text("Configuration profile")
+        } footer: {
+            Text("Full config includes the upload token — keep it private. Reader config lets others browse and install apps without upload access. Applying a profile replaces the current server settings.")
+                .foregroundStyle(SigningTheme.muted)
+        }
+    }
+
+    private func copyProfile(includeToken: Bool) {
+        guard let encoded = LinkConfigCodec.export(includeToken: includeToken) else {
+            profileStatus = "Could not encode the settings."
+            profileFailed = true
+            return
+        }
+        UIPasteboard.general.string = encoded
+        profileStatus = includeToken ? "Full config copied." : "Reader config copied."
+        profileFailed = false
+    }
+
+    private func applyProfile() {
+        if LinkConfigCodec.apply(profileDraft) {
+            profileDraft = ""
+            serverDraft = LinkServerSettings.serverURL?.absoluteString ?? ""
+            tokenDraft = LinkServerSettings.uploadToken ?? ""
+            profileStatus = "Configuration applied."
+            profileFailed = false
+        } else {
+            profileStatus = "Invalid configuration string."
+            profileFailed = true
         }
     }
 
