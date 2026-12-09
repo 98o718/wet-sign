@@ -669,36 +669,33 @@ private struct AppsScreen: View {
     }
 
     private func row(_ app: ServerApp) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
-                appIcon(app)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(app.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Text("\(app.version) · \(ByteCountFormatter.string(fromByteCount: Int64(app.size), countStyle: .file))")
-                        .font(.footnote)
-                        .foregroundStyle(SigningTheme.muted)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                Button { apps.install(app) } label: {
-                    Text("Install")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(SigningTheme.ink)
-                        .padding(.horizontal, 18)
-                        .frame(height: 30)
-                        .background(SigningTheme.tint, in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Install \(app.name)")
+        HStack(spacing: 12) {
+            appIcon(app)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(app.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text("\(app.version) · \(ByteCountFormatter.string(fromByteCount: Int64(app.size), countStyle: .file))")
+                    .font(.footnote)
+                    .foregroundStyle(SigningTheme.muted)
+                    .lineLimit(1)
+                Text(app.bundleID)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(SigningTheme.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
             }
-            Text(app.bundleID)
-                .font(.system(.caption, design: .monospaced))
-                .foregroundStyle(SigningTheme.muted)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
-                .padding(.leading, 64)
+            Spacer(minLength: 8)
+            Button { apps.install(app) } label: {
+                Text("Install")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SigningTheme.ink)
+                    .padding(.horizontal, 18)
+                    .frame(height: 30)
+                    .background(SigningTheme.tint, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Install \(app.name)")
         }
         .padding(.vertical, 6)
         .contentShape(Rectangle())
