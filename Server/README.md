@@ -21,7 +21,7 @@ Cloudflare free plan:
 ```sh
 cd Server
 npm install
-cp wrangler.example.toml wrangler.toml   # gitignored; set your hostname and KV id if used
+cp wrangler.example.toml wrangler.toml   # gitignored; set your own hostname
 npx wrangler login                          # opens the browser, click Allow
 npx wrangler r2 bucket create wet-sign-ipas
 openssl rand -hex 32                        # generate an upload token
