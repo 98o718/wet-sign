@@ -1033,7 +1033,7 @@ private struct SignerView: View {
                 .macSigningButton()
                 .fixedSize(horizontal: true, vertical: false)
             Button { shareViaAirDrop(file) } label: {
-                Image(systemName: "airdrop")
+                Image(systemName: "dot.radiowaves.left.and.right")
                     .font(.system(size: 12, weight: .semibold))
                     .frame(width: 16)
             }
