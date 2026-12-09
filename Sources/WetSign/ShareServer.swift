@@ -14,11 +14,12 @@ final class ShareServer: @unchecked Sendable {
     private var publicBase: URL?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
 
-    init(file: URL, metadata: AppMetadata) throws {
+    init(file: URL, metadata: AppMetadata, port: UInt16? = nil) throws {
         let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size > 0 else { throw ShareFailure(message: "The signed IPA is missing or empty.") }
         let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let endpointPort = port.flatMap { NWEndpoint.Port(rawValue: $0) } ?? .any
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: endpointPort)
         listener = try NWListener(using: parameters)
         self.file = file
         length = Int64(size)

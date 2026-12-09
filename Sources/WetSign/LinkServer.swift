@@ -1,0 +1,189 @@
+import Foundation
+import Security
+
+struct AppMetadata: Sendable {
+    let bundleID: String
+    let name: String
+    let version: String
+}
+
+struct LinkServerError: LocalizedError {
+    var message: String
+
+    var errorDescription: String? { message }
+}
+
+enum LinkServerSettings {
+    static let urlKey = "LinkServerURL"
+    static let tunnelHostKey = "LinkTunnelHostname"
+    private static let service = "local.wet.app.links"
+
+    static var serverURL: URL? {
+        get { normalized(UserDefaults.standard.string(forKey: urlKey)) }
+        set { UserDefaults.standard.set(newValue?.absoluteString ?? "", forKey: urlKey) }
+    }
+
+    static var tunnelHostname: String? {
+        get {
+            let raw = (UserDefaults.standard.string(forKey: tunnelHostKey) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return raw.isEmpty ? nil : raw
+        }
+        set { UserDefaults.standard.set(newValue ?? "", forKey: tunnelHostKey) }
+    }
+
+    static var uploadToken: String? { keychainValue(account: "upload-token") }
+    static func setUploadToken(_ value: String?) { storeKeychainValue(value, account: "upload-token") }
+
+    static var tunnelToken: String? { keychainValue(account: "tunnel-token") }
+    static func setTunnelToken(_ value: String?) { storeKeychainValue(value, account: "tunnel-token") }
+
+    static func normalized(_ raw: String?) -> URL? {
+        let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let withScheme = trimmed.contains("://") ? trimmed : "https://" + trimmed
+        guard let url = URL(string: withScheme), let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http", url.host != nil else { return nil }
+        return url
+    }
+
+    private static func keychainValue(account: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static func storeKeychainValue(_ value: String?, account: String) {
+        let base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(base as CFDictionary)
+        guard let value, !value.isEmpty, let data = value.data(using: .utf8) else { return }
+        var add = base
+        add[kSecValueData as String] = data
+        SecItemAdd(add as CFDictionary, nil)
+    }
+}
+
+/// Uploads a signed IPA to the Wet Sign link server (Cloudflare Worker + R2)
+/// and returns a temporary install link.
+struct LinkServerClient: Sendable {
+    let base: URL
+    let token: String
+
+    static let singleShotLimit = 64 * 1024 * 1024
+    static let chunkSize = 32 * 1024 * 1024
+
+    func upload(file: URL, metadata: AppMetadata,
+                linkID: @escaping @Sendable (String) -> Void = { _ in },
+                progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
+        let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size > 0 else { throw LinkServerError(message: "The signed IPA is missing or empty.") }
+        let multipart = size > Self.singleShotLimit
+        var fields: [String: Any] = [
+            "name": metadata.name, "version": metadata.version,
+            "bundleID": metadata.bundleID, "size": size,
+        ]
+        if multipart { fields["mode"] = "multipart" }
+        let created = try await request("POST", "api/links", json: fields)
+        guard let id = created["id"] as? String else {
+            throw LinkServerError(message: "The link server returned an unexpected response.")
+        }
+        linkID(id)
+        do {
+            if multipart {
+                return try await uploadParts(file: file, id: id, size: size, progress: progress)
+            }
+            let data = try Data(contentsOf: file)
+            let done = try await request("PUT", "api/links/\(id)/file", body: data)
+            progress(1)
+            return try Self.linkURL(from: done)
+        } catch {
+            if !Task.isCancelled { try? await delete(id: id) }
+            throw error
+        }
+    }
+
+    func delete(id: String) async throws {
+        _ = try await request("DELETE", "api/links/\(id)")
+    }
+
+    private func uploadParts(file: URL, id: String, size: Int,
+                             progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var parts: [[String: Any]] = []
+        var sent = 0
+        var number = 1
+        while sent < size {
+            try Task.checkCancellation()
+            guard let chunk = try handle.read(upToCount: Self.chunkSize), !chunk.isEmpty else { break }
+            let response = try await request("PUT", "api/links/\(id)/parts/\(number)", body: chunk)
+            guard let etag = response["etag"] as? String else {
+                throw LinkServerError(message: "The link server returned an unexpected response.")
+            }
+            parts.append(["partNumber": number, "etag": etag])
+            sent += chunk.count
+            number += 1
+            progress(Double(sent) / Double(size))
+        }
+        let done = try await request("POST", "api/links/\(id)/complete", json: ["parts": parts])
+        return try Self.linkURL(from: done)
+    }
+
+    private static func linkURL(from response: [String: Any]) throws -> URL {
+        guard let raw = response["url"] as? String, let url = URL(string: raw),
+              url.scheme == "https" || url.scheme == "http" else {
+            throw LinkServerError(message: "The link server returned an unexpected response.")
+        }
+        return url
+    }
+
+    private func request(_ method: String, _ path: String,
+                         json: [String: Any]? = nil, body: Data? = nil) async throws -> [String: Any] {
+        var request = URLRequest(url: base.appendingPathComponent(path), timeoutInterval: 300)
+        request.httpMethod = method
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let json {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: json)
+        } else if let body {
+            request.httpBody = body
+        }
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            throw LinkServerError(message: "Could not reach the link server. \(error.localizedDescription)")
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw LinkServerError(message: "The link server did not respond.")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw LinkServerError(message: Self.message(for: http.statusCode))
+        }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
+    private static func message(for status: Int) -> String {
+        switch status {
+        case 401, 403: return "The link server rejected the upload token. Check it in Settings."
+        case 413: return "The IPA is too large for the link server."
+        case 404, 410: return "The upload link expired on the server. Try again."
+        default: return "The link server failed (HTTP \(status)). Try again."
+        }
+    }
+}

@@ -1,11 +1,5 @@
 import Foundation
 
-struct AppMetadata: Sendable {
-    let bundleID: String
-    let name: String
-    let version: String
-}
-
 enum IPAInfo {
     struct AppInfo: Sendable {
         let bundleID: String?

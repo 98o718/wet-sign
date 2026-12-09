@@ -13,6 +13,9 @@ final class WetSignModel: ObservableObject {
     @Published private(set) var keychainStatus: String?
     @Published private(set) var installStatus: String?
     @Published private(set) var installing = false
+    @Published private(set) var sharing = false
+    @Published private(set) var shareProgress: Double?
+    @Published private(set) var shareLink: URL?
 
     private var loaded = false
     private var stored: SigningCredentials?
@@ -21,8 +24,11 @@ final class WetSignModel: ObservableObject {
     private var timeout: Task<Void, Never>?
     private var attempt: UUID?
     private var background: UIBackgroundTaskIdentifier = .invalid
+    private var shareOperation: Task<Void, Never>?
+    private var shareClient: LinkServerClient?
+    private var shareLinkID: String?
 
-    var locked: Bool { busy != nil || installing }
+    var locked: Bool { busy != nil || installing || sharing }
 
     func load() async {
         guard !loaded else { return }
@@ -48,6 +54,7 @@ final class WetSignModel: ObservableObject {
             bundleID = selected.bundleID
             result = nil
             installStatus = nil
+            stopSharing()
         } catch { self.error = error.localizedDescription }
     }
 
@@ -107,6 +114,7 @@ final class WetSignModel: ObservableObject {
         error = nil
         installStatus = nil
         result = nil
+        stopSharing()
         let snapshot = credentials
         let identifier = bundleID
         let prefix = UserDefaults.standard.string(forKey: BundleID.prefixPreferenceKey) ?? ""
@@ -149,7 +157,7 @@ final class WetSignModel: ObservableObject {
                 let (data, response) = try await URLSession.shared.data(for: URLRequest(url: manifest, timeoutInterval: 15))
                 guard attempt == id else { return }
                 guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-                      http.url?.scheme == "https", http.url?.host == "api.palera.in",
+                      http.url?.scheme == "https", http.url?.host == InstallManifest.serviceBase.host,
                       InstallManifest.matches(data, ipa: result, source: source) else {
                     throw MobileFailure(message: "The install manifest did not match this IPA. Try again or share the file.")
                 }
@@ -179,6 +187,68 @@ final class WetSignModel: ObservableObject {
 
     func stopInstall() {
         if let attempt { endInstall(attempt, status: nil) }
+    }
+
+    var canShareLink: Bool {
+        LinkServerSettings.serverURL != nil && !(LinkServerSettings.uploadToken ?? "").isEmpty
+    }
+
+    func shareViaServer() {
+        guard let result, !locked, canShareLink, let base = LinkServerSettings.serverURL,
+              let token = LinkServerSettings.uploadToken else { return }
+        sharing = true
+        shareProgress = 0
+        shareLink = nil
+        error = nil
+        let client = LinkServerClient(base: base, token: token)
+        shareClient = client
+        let metadata = AppMetadata(bundleID: result.bundleID, name: result.name, version: result.version)
+        shareOperation = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let url = try await client.upload(
+                    file: result.url, metadata: metadata,
+                    linkID: { link in
+                        Task { @MainActor in self.shareLinkID = link }
+                    },
+                    progress: { fraction in
+                        Task { @MainActor in self.shareProgress = fraction }
+                    }
+                )
+                guard !Task.isCancelled else { return }
+                self.shareLink = url
+                self.sharing = false
+                self.shareProgress = nil
+            } catch is CancellationError {
+                // stopSharing() already reset the state.
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.error = (error as? LinkServerError)?.message ?? error.localizedDescription
+                self.sharing = false
+                self.shareProgress = nil
+            }
+        }
+    }
+
+    func stopSharing() {
+        shareOperation?.cancel()
+        shareOperation = nil
+        removeShareLink()
+        sharing = false
+        shareProgress = nil
+    }
+
+    func removeShareLink() {
+        if let id = shareLinkID, let client = shareClient {
+            Task.detached { try? await client.delete(id: id) }
+        } else if let url = shareLink, let base = LinkServerSettings.serverURL,
+                  let token = LinkServerSettings.uploadToken {
+            let client = LinkServerClient(base: base, token: token)
+            let id = url.lastPathComponent
+            Task.detached { try? await client.delete(id: id) }
+        }
+        shareLinkID = nil
+        shareLink = nil
     }
 
     private func endInstall(_ id: UUID, status: String?) {

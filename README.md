@@ -13,6 +13,8 @@ Wet Sign signs IPA files on your Mac using your certificate. `Wet Sign.app` incl
 
 The install link is a random, unguessable address that is not indexed. It works only while Wet Sign stays open and the Mac stays awake, and installation succeeds only on devices registered in the provisioning profile. The install page and manifest are served from the Mac through the tunnel; no external signing or manifest service is involved.
 
+For links that keep working when the Mac is offline, configure **Settings → Install link server** with the bundled [link server](Server/README.md) (Cloudflare Worker + R2, free plan). **Share Link** then uploads the signed IPA and returns a link that expires after 24 hours. An optional named Cloudflare tunnel (**Settings → Cloudflare tunnel**) gives the tunnel mode a stable hostname.
+
 The default output filename is `<name>-signed.ipa`.
 
 Wet Sign saves copies of the certificate and provisioning profile, along with the password, in Keychain after a successful signing operation or when you click **Save to Keychain**. It loads the saved credentials automatically the next time you open the app. Click **Forget…** to remove the saved entry. During signing, Wet Sign stores the credential files in a private temporary directory and passes the password to zsign through standard input.

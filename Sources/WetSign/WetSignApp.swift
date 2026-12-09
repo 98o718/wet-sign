@@ -167,9 +167,17 @@ private struct SigningSettings: View {
     let close: () -> Void
     @AppStorage(BundleID.prefixPreferenceKey) private var prefix = ""
     @State private var draft = ""
+    @State private var serverDraft = ""
+    @State private var tokenDraft = ""
+    @State private var tunnelHostDraft = ""
+    @State private var tunnelTokenDraft = ""
     @FocusState private var prefixFocused: Bool
 
     private var validPrefix: Bool { BundleID.normalizedPrefix(draft) != nil }
+    private var validServer: Bool {
+        serverDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || LinkServerSettings.normalized(serverDraft) != nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
@@ -177,6 +185,8 @@ private struct SigningSettings: View {
                 .font(.system(size: 25, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             prefixField
+            linkServerField
+            tunnelField
 
             HStack(spacing: 8) {
                 Spacer()
@@ -191,7 +201,7 @@ private struct SigningSettings: View {
                 .buttonStyle(MacGlassButtonStyle(tint: SigningTheme.ink.opacity(0.26), foreground: SigningTheme.ink))
                 .keyboardFocusRing(in: Capsule())
                 .keyboardShortcut(.defaultAction)
-                .disabled(!validPrefix)
+                .disabled(!validPrefix || !validServer)
             }
         }
         .padding(.horizontal, 24)
@@ -200,7 +210,13 @@ private struct SigningSettings: View {
         .frame(width: 444)
         .foregroundStyle(SigningTheme.text)
         .tint(SigningTheme.ink)
-        .onAppear { draft = prefix }
+        .onAppear {
+            draft = prefix
+            serverDraft = LinkServerSettings.serverURL?.absoluteString ?? ""
+            tokenDraft = LinkServerSettings.uploadToken ?? ""
+            tunnelHostDraft = LinkServerSettings.tunnelHostname ?? ""
+            tunnelTokenDraft = LinkServerSettings.tunnelToken ?? ""
+        }
     }
 
     private var prefixField: some View {
@@ -236,9 +252,73 @@ private struct SigningSettings: View {
         .signingSurface()
     }
 
+    private var linkServerField: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Install link server")
+                .font(.subheadline.weight(.semibold))
+                .accessibilityHidden(true)
+            TextField("Install link server", text: $serverDraft,
+                      prompt: Text("https://share.example.com").foregroundColor(SigningTheme.muted))
+                .textFieldStyle(.plain)
+                .font(.system(.body, design: .monospaced))
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .signingSurface(radius: SigningTheme.controlRadius, fill: SigningTheme.input)
+                .macPointerFeedback(in: RoundedRectangle(cornerRadius: SigningTheme.controlRadius))
+            SecureField("Upload token", text: $tokenDraft,
+                        prompt: Text("Upload token").foregroundColor(SigningTheme.muted))
+                .textFieldStyle(.plain)
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .signingSurface(radius: SigningTheme.controlRadius, fill: SigningTheme.input)
+                .macPointerFeedback(in: RoundedRectangle(cornerRadius: SigningTheme.controlRadius))
+            Text(validServer
+                 ? "Uploads signed IPAs and returns a link that keeps working when this Mac is offline."
+                 : "Enter a valid https:// address.")
+                .font(.footnote)
+                .foregroundStyle(validServer ? SigningTheme.muted : SigningTheme.error)
+                .lineLimit(2, reservesSpace: true)
+        }
+        .padding(16)
+        .signingSurface()
+    }
+
+    private var tunnelField: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Cloudflare tunnel (optional)")
+                .font(.subheadline.weight(.semibold))
+                .accessibilityHidden(true)
+            TextField("Tunnel hostname", text: $tunnelHostDraft,
+                      prompt: Text("share.example.com").foregroundColor(SigningTheme.muted))
+                .textFieldStyle(.plain)
+                .font(.system(.body, design: .monospaced))
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .signingSurface(radius: SigningTheme.controlRadius, fill: SigningTheme.input)
+                .macPointerFeedback(in: RoundedRectangle(cornerRadius: SigningTheme.controlRadius))
+            SecureField("Tunnel token", text: $tunnelTokenDraft,
+                        prompt: Text("Tunnel token").foregroundColor(SigningTheme.muted))
+                .textFieldStyle(.plain)
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .signingSurface(radius: SigningTheme.controlRadius, fill: SigningTheme.input)
+                .macPointerFeedback(in: RoundedRectangle(cornerRadius: SigningTheme.controlRadius))
+            Text("Named tunnel used when no server is configured. Leave blank for a temporary random link.")
+                .font(.footnote)
+                .foregroundStyle(SigningTheme.muted)
+                .lineLimit(2, reservesSpace: true)
+        }
+        .padding(16)
+        .signingSurface()
+    }
+
     private func save() {
-        guard validPrefix else { return }
+        guard validPrefix, validServer else { return }
         prefix = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        LinkServerSettings.serverURL = LinkServerSettings.normalized(serverDraft)
+        LinkServerSettings.setUploadToken(tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines))
+        LinkServerSettings.tunnelHostname = tunnelHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        LinkServerSettings.setTunnelToken(tunnelTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines))
         close()
     }
 }
@@ -751,7 +831,7 @@ private struct SignerView: View {
                     Text("Creating install link…")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(SigningTheme.success)
-                    Text("Opening a temporary tunnel for this IPA")
+                    Text(linkShare.detail ?? "Opening a temporary tunnel for this IPA")
                         .font(.footnote)
                         .foregroundStyle(SigningTheme.muted)
                         .lineLimit(1)

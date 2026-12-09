@@ -9,13 +9,15 @@ Wet Sign signs IPA files with the user's credentials. The macOS app requires mac
 | macOS UI, file selection, and settings | `Sources/WetSign/WetSignApp.swift` |
 | macOS IPA metadata and bundled zsign execution | `Sources/WetSign/IPAInfo.swift`, `Sources/WetSign/SigningRunner.swift` |
 | macOS install link sharing (loopback server + cloudflared tunnel) | `Sources/WetSign/ShareServer.swift`, `Sources/WetSign/InstallLinkShare.swift` |
+| Link server client and settings (shared macOS/iOS) | `Sources/WetSign/LinkServer.swift` |
+| Cloudflare Worker link server (manifests + R2 sharing) | `Server/src/index.ts`, `Server/wrangler.toml`, `Server/README.md` |
 | iOS UI and state | `iOS/App/WetSignMobile.swift`, `iOS/App/WetSignModel.swift` |
 | iOS IPA import, signing, and installation | `iOS/App/MobileSigning.swift`, `iOS/Bridge/WetSignEngine.mm`, `iOS/App/LocalIPA.swift` |
 | Shared bundle ID rules and credential storage | `Sources/WetSign/BundleID.swift`, `Sources/WetSign/CredentialKeychain.swift` |
 | zsign and OpenSSL builds | `Scripts/build-zsign.sh`, `iOS/Scripts/build-engine.sh`, and patches in `Scripts/` and `iOS/Scripts/` |
 | Bundled cloudflared download | `Scripts/build-cloudflared.sh` |
 
-The iOS target compiles `BundleID.swift` and `CredentialKeychain.swift` directly from the Swift package sources. Verify both builds after changing either file or `Scripts/zsign-wildcard-app-id.patch`. When adding a Swift file under `iOS/App/`, add it to the `WetSignMobile` target in Xcode.
+The iOS target compiles `BundleID.swift`, `CredentialKeychain.swift`, and `LinkServer.swift` directly from the Swift package sources. Verify both builds after changing any of these files or `Scripts/zsign-wildcard-app-id.patch`. When adding a Swift file under `iOS/App/`, add it to the `WetSignMobile` target in Xcode.
 
 ## Local verification
 
@@ -43,3 +45,4 @@ On the first engine build, the build scripts download pinned versions of zsign a
 - Keep signing credentials in Keychain. On macOS, pass the password to zsign through stdin. On iOS, pass it to the embedded engine through the bridge. Keep passwords, certificates, provisioning profiles, IPA files, and build outputs out of Git and logs.
 - On iOS, signing takes place on the device. For installation, an external HTTPS service receives the metadata needed to generate the manifest. The IPA is served from `127.0.0.1`.
 - On macOS, **Share Link** serves the signed IPA, install manifest, and install page from a loopback server through a bundled cloudflared quick tunnel. Wait for the tunnel connection to register plus a DNS grace period before the first reachability check; an early lookup caches NXDOMAIN for a minute.
+- The link server (`Server/`) implements the same `/genPlist` manifest contract and hosts temporary install links in R2. Uploads require the `UPLOAD_TOKEN` secret; keep it out of Git and logs. Links expire after 24 hours via an hourly cron. Access policies may protect `/i/*` only — the installer fetches `/m/*` and `/f/*` without a browser.

@@ -1,0 +1,26 @@
+name = "wet-sign-share"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+# Create the bucket with: wrangler r2 bucket create wet-sign-ipas
+[[r2_buckets]]
+binding = "IPA"
+bucket_name = "wet-sign-ipas"
+
+# Create the namespace with: wrangler kv namespace create LINKS
+# then paste the returned id here.
+[[kv_namespaces]]
+binding = "LINKS"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+[triggers]
+crons = ["0 * * * *"]
+
+[vars]
+LINK_TTL_HOURS = "24"
+MAX_IPA_BYTES = "2147483648"
+
+# After attaching a domain, uncomment and adjust:
+# [[routes]]
+# pattern = "share.example.com"
+# custom_domain = true

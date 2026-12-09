@@ -302,24 +302,29 @@ private struct SignScreen: View {
         let layout = wide ? AnyLayout(HStackLayout(spacing: 24))
             : AnyLayout(VStackLayout(alignment: .leading, spacing: 20))
 
-        let content = layout {
-            HStack(spacing: 12) {
-                SigningGlyph(symbol: "checkmark", foreground: SigningTheme.success, fill: SigningTheme.surface)
-                VStack(alignment: .leading, spacing: 5) {
-                    sectionTitle("Signed IPA")
-                        .foregroundStyle(SigningTheme.success)
-                    Text(ipa.url.lastPathComponent)
-                        .font(.footnote)
-                        .foregroundStyle(SigningTheme.muted)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
+        let content = VStack(alignment: .leading, spacing: 16) {
+            layout {
+                HStack(spacing: 12) {
+                    SigningGlyph(symbol: "checkmark", foreground: SigningTheme.success, fill: SigningTheme.surface)
+                    VStack(alignment: .leading, spacing: 5) {
+                        sectionTitle("Signed IPA")
+                            .foregroundStyle(SigningTheme.success)
+                        Text(ipa.url.lastPathComponent)
+                            .font(.footnote)
+                            .foregroundStyle(SigningTheme.muted)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { resultActions(ipa, spaced: !wide) }
+                    VStack(alignment: .leading, spacing: 12) { resultActions(ipa) }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) { resultActions(ipa, spaced: !wide) }
-                VStack(alignment: .leading, spacing: 12) { resultActions(ipa) }
+            if model.sharing || model.shareLink != nil {
+                sharePanel
             }
         }
         .padding(20)
@@ -342,6 +347,14 @@ private struct SignScreen: View {
                 .frame(maxWidth: isPhone ? .infinity : nil)
         }
         .buttonStyle(SigningButtonStyle())
+        if model.canShareLink {
+            Button { model.shareViaServer() } label: {
+                Label("Share Link", systemImage: "link")
+                    .frame(maxWidth: isPhone ? .infinity : nil)
+            }
+            .buttonStyle(SigningButtonStyle())
+            .disabled(model.locked)
+        }
         if spaced && !isPhone { Spacer(minLength: 0) }
         Button(role: installing ? .destructive : nil) {
             if installing {
@@ -359,6 +372,46 @@ private struct SignScreen: View {
         .layoutPriority(isPhone ? 1 : 0)
         .accessibilityLabel(installing ? "Cancel transfer" : "Sign Again")
         .disabled(!installing && (model.locked || !model.credentials.isComplete))
+    }
+
+    @ViewBuilder private var sharePanel: some View {
+        if model.sharing {
+            HStack(spacing: 10) {
+                progressLabel("Uploading… \(Int((model.shareProgress ?? 0) * 100))%")
+                Spacer(minLength: 0)
+                Button("Cancel") { model.stopSharing() }
+                    .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
+            }
+        } else if let url = model.shareLink {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Install link", systemImage: "link")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SigningTheme.success)
+                Text(url.absoluteString)
+                    .font(.system(.footnote, design: .monospaced))
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                HStack(spacing: 10) {
+                    ShareLink(item: url) {
+                        Label("Send Link", systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(SigningButtonStyle())
+                    Button {
+                        UIPasteboard.general.string = url.absoluteString
+                    } label: {
+                        Label("Copy", systemImage: "doc.on.doc")
+                    }
+                    .buttonStyle(SigningButtonStyle(appearance: .quiet))
+                    Spacer(minLength: 0)
+                    Button(role: .destructive) { model.removeShareLink() } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
+                    .accessibilityLabel("Remove install link")
+                }
+            }
+        }
     }
 
     private func actionBar(wide: Bool) -> some View {
@@ -466,6 +519,13 @@ private struct SigningSettings: View {
     @AppStorage(BundleID.prefixPreferenceKey) private var prefix = ""
     @State private var selection: CredentialSelection?
     @State private var removeCredentials = false
+    @State private var serverDraft = ""
+    @State private var tokenDraft = ""
+
+    private var validServer: Bool {
+        serverDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || LinkServerSettings.normalized(serverDraft) != nil
+    }
 
     var body: some View {
         NavigationStack {
@@ -478,17 +538,17 @@ private struct SigningSettings: View {
                 }
                 credentialsSection
                 prefixSection
-                Section("Installation") {
-                    Text("Install sends the app name, version, Bundle ID, and a temporary local address to api.palera.in to create the install manifest.")
-                        .font(.footnote)
-                        .foregroundStyle(SigningTheme.muted)
-                }
+                linkServerSection
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
             .background(SigningTheme.canvas.ignoresSafeArea())
             .scrollDismissesKeyboard(.interactively)
             .disabled(model.locked)
+            .onAppear {
+                serverDraft = LinkServerSettings.serverURL?.absoluteString ?? ""
+                tokenDraft = LinkServerSettings.uploadToken ?? ""
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 saveAction.background(SigningTheme.canvas)
             }
@@ -557,6 +617,31 @@ private struct SigningSettings: View {
                 Text("Saved automatically. Added before signing when missing from the Bundle ID. Leave blank to turn it off.")
                     .foregroundStyle(SigningTheme.muted)
             }
+        }
+    }
+
+    private var linkServerSection: some View {
+        Section {
+            TextField("Link server", text: $serverDraft, prompt: Text("https://share.example.com"))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+                .font(.body.monospaced())
+                .accessibilityLabel("Link server")
+            SecureField("Upload token", text: $tokenDraft, prompt: Text("For link sharing"))
+                .accessibilityLabel("Upload token")
+            Button("Save Server Settings") {
+                LinkServerSettings.serverURL = LinkServerSettings.normalized(serverDraft)
+                LinkServerSettings.setUploadToken(tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            .disabled(!validServer)
+        } header: {
+            Text("Link server")
+        } footer: {
+            Text(validServer
+                 ? "Used for install manifests and link sharing. Leave blank to use api.palera.in for local installs."
+                 : "Enter a valid https:// address.")
+                .foregroundStyle(validServer ? SigningTheme.muted : SigningTheme.error)
         }
     }
 
