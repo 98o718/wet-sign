@@ -961,6 +961,9 @@ private struct SigningSettings: View {
             Button { copyProfile(includeToken: false) } label: {
                 Label("Copy Reader Config (no token)", systemImage: "person.2")
             }
+            Button { pasteProfile() } label: {
+                Label("Paste from Clipboard", systemImage: "doc.on.clipboard")
+            }
             TextField("Paste config", text: $profileDraft, prompt: Text("Base64 configuration").signingPlaceholder())
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -990,6 +993,17 @@ private struct SigningSettings: View {
         UIPasteboard.general.string = encoded
         profileStatus = includeToken ? "Full config copied." : "Reader config copied."
         profileFailed = false
+    }
+
+    private func pasteProfile() {
+        guard let raw = UIPasteboard.general.string,
+              !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            profileStatus = "Clipboard is empty."
+            profileFailed = true
+            return
+        }
+        profileDraft = raw
+        applyProfile()
     }
 
     private func applyProfile() {

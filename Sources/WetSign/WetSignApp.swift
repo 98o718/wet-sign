@@ -303,6 +303,9 @@ private struct SigningSettings: View {
                 Button("Copy Reader Config") { copyProfile(includeToken: false) }
                     .macSigningButton(appearance: .quiet)
                     .help("Copy settings without the upload token, for other users")
+                Button("Paste from Clipboard") { pasteProfile() }
+                    .macSigningButton(appearance: .quiet)
+                    .help("Apply a configuration profile from the clipboard")
             }
             HStack(spacing: 7) {
                 TextField("Paste config", text: $profileDraft,
@@ -336,6 +339,17 @@ private struct SigningSettings: View {
         NSPasteboard.general.setString(encoded, forType: .string)
         profileStatus = includeToken ? "Full config copied." : "Reader config copied."
         profileFailed = false
+    }
+
+    private func pasteProfile() {
+        guard let raw = NSPasteboard.general.string(forType: .string),
+              !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            profileStatus = "Clipboard is empty."
+            profileFailed = true
+            return
+        }
+        profileDraft = raw
+        applyProfile()
     }
 
     private func applyProfile() {
