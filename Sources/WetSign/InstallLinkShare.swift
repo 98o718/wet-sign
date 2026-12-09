@@ -99,7 +99,9 @@ final class InstallLinkShare: ObservableObject {
         serverClient = client
         operation = Task { [weak self] in
             guard let self else { return }
-            let metadata = await Task.detached(priority: .userInitiated) { IPAInfo.metadata(at: ipa) }.value
+            let (metadata, icon) = await Task.detached(priority: .userInitiated) {
+                (IPAInfo.metadata(at: ipa), IPAInfo.read(at: ipa).icon)
+            }.value
             guard self.session == id else { return }
             guard let metadata else {
                 self.fail(id, message: "Could not read app information from the signed IPA.")
@@ -123,6 +125,10 @@ final class InstallLinkShare: ObservableObject {
                     }
                 )
                 guard self.session == id else { return }
+                if let icon {
+                    try? await client.uploadIcon(id: url.lastPathComponent, data: icon)
+                }
+                guard self.session == id else { return }
                 self.phase = .live(url)
                 self.detail = nil
             } catch is CancellationError {
@@ -138,7 +144,9 @@ final class InstallLinkShare: ObservableObject {
     private func startTunnel(ipa: URL, id: UUID) {
         operation = Task { [weak self] in
             guard let self else { return }
-            let metadata = await Task.detached(priority: .userInitiated) { IPAInfo.metadata(at: ipa) }.value
+            let (metadata, icon) = await Task.detached(priority: .userInitiated) {
+                (IPAInfo.metadata(at: ipa), IPAInfo.read(at: ipa).icon)
+            }.value
             guard self.session == id else { return }
             guard let metadata else {
                 self.fail(id, message: "Could not read app information from the signed IPA.")
@@ -158,7 +166,7 @@ final class InstallLinkShare: ObservableObject {
                     }
                 }
                 // A named tunnel's dashboard ingress points at a fixed local port.
-                let server = try ShareServer(file: ipa, metadata: metadata, port: named == nil ? nil : 8765)
+                let server = try ShareServer(file: ipa, metadata: metadata, port: named == nil ? nil : 8765, icon: icon)
                 let local = try await server.start()
                 guard self.session == id else {
                     server.stop()

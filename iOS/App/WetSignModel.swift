@@ -314,8 +314,11 @@ final class AppsModel: ObservableObject {
             defer { try? FileManager.default.removeItem(at: ipa.url.deletingLastPathComponent()) }
             let client = LinkServerClient(base: base, token: token)
             let metadata = AppMetadata(bundleID: ipa.bundleID, name: ipa.name, version: ipa.version)
-            _ = try await client.upload(file: ipa.url, metadata: metadata, permanent: true) { [weak self] fraction in
+            let url = try await client.upload(file: ipa.url, metadata: metadata, permanent: true) { [weak self] fraction in
                 Task { @MainActor in self?.uploadProgress = fraction }
+            }
+            if let icon = ipa.icon {
+                try? await client.uploadIcon(id: url.lastPathComponent, data: icon)
             }
             await load()
         } catch {
@@ -348,5 +351,10 @@ final class AppsModel: ObservableObject {
 
     func pageURL(_ app: ServerApp) -> URL? {
         client?.pageURL(for: app.id)
+    }
+
+    func iconURL(_ app: ServerApp) -> URL? {
+        guard app.hasIcon else { return nil }
+        return client?.iconURL(for: app.id)
     }
 }

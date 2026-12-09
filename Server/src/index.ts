@@ -17,6 +17,7 @@ interface LinkRecord {
   created: number;
   expires: number;
   permanent?: boolean;
+  icon?: boolean;
 }
 
 // Stay under the Workers Free plan's 100 MB request body limit.
@@ -39,6 +40,12 @@ export default {
 
       const whole = path.match(new RegExp(`^/api/links/(${ID_PATTERN})/file$`));
       if (whole && request.method === "PUT") return await putWholeFile(request, env, url, whole[1]);
+
+      const iconUpload = path.match(new RegExp(`^/api/links/(${ID_PATTERN})/icon$`));
+      if (iconUpload && request.method === "PUT") return await putIcon(request, env, iconUpload[1]);
+
+      const icon = path.match(new RegExp(`^/icon/(${ID_PATTERN})$`));
+      if (icon && (request.method === "GET" || request.method === "HEAD")) return await serveIcon(request, env, icon[1]);
 
       const complete = path.match(new RegExp(`^/api/links/(${ID_PATTERN})/complete$`));
       if (complete && request.method === "POST") return await completeLink(request, env, url, complete[1]);
@@ -208,6 +215,35 @@ async function putWholeFile(request: Request, env: Env, url: URL, id: string): P
   return json({ url: `${url.origin}/i/${id}`, expires: found.link.expires });
 }
 
+async function putIcon(request: Request, env: Env, id: string): Promise<Response> {
+  if (!authorized(request, env)) return json({ error: "Unauthorized" }, 401);
+  const found = await find(env, id);
+  if (!found) return json({ error: "Unknown link" }, 404);
+  const length = Number(request.headers.get("Content-Length"));
+  if (!Number.isFinite(length) || length <= 0 || length > 2 * 1024 * 1024) {
+    return json({ error: "Icon must be 1 byte to 2 MB" }, 413);
+  }
+  await env.IPA.put("icon/" + id, request.body as ReadableStream, {
+    httpMetadata: { contentType: "image/png", cacheControl: "public, max-age=86400" },
+  });
+  found.link.icon = true;
+  await putRecord(env, found.key, found.link);
+  return json({ ok: true });
+}
+
+async function serveIcon(request: Request, env: Env, id: string): Promise<Response> {
+  const link = await liveRecord(env, id);
+  if (!link || !link.icon) return new Response("Not found", { status: 404 });
+  const object = await env.IPA.get("icon/" + id);
+  if (!object) return new Response("Not found", { status: 404 });
+  const headers = new Headers();
+  object.writeHttpMetadata(headers);
+  headers.set("Content-Type", "image/png");
+  headers.set("Cache-Control", "public, max-age=86400");
+  headers.set("Content-Length", String(object.size));
+  return new Response(request.method === "HEAD" ? null : object.body, { headers });
+}
+
 async function uploadPart(request: Request, env: Env, id: string, partNumber: number): Promise<Response> {
   if (!authorized(request, env)) return json({ error: "Unauthorized" }, 401);
   const found = await find(env, id);
@@ -261,12 +297,13 @@ async function deleteLink(request: Request, env: Env, id: string): Promise<Respo
   } else {
     await env.IPA.delete(id);
   }
+  await env.IPA.delete("icon/" + id);
   await env.IPA.delete("meta/" + found.key);
   return new Response(null, { status: 204 });
 }
 
 async function listApps(env: Env): Promise<Response> {
-  const apps: { id: string; name: string; version: string; bundleID: string; size: number; created: number }[] = [];
+  const apps: { id: string; name: string; version: string; bundleID: string; size: number; created: number; icon: boolean }[] = [];
   let cursor: string | undefined;
   do {
     const list = await env.IPA.list({ prefix: "meta/app:", cursor });
@@ -282,6 +319,7 @@ async function listApps(env: Env): Promise<Response> {
         bundleID: link.bundleID,
         size: link.size,
         created: link.created,
+        icon: link.icon === true,
       });
     }
     cursor = list.truncated ? list.cursor : undefined;
@@ -325,10 +363,11 @@ h1{font-size:24px;margin:0 0 6px}
 .version{color:#526078;margin:0 0 26px;font-size:15px}
 .install{display:inline-block;background:#1F408F;color:#fff;text-decoration:none;font-weight:600;padding:14px 36px;border-radius:999px}
 .qr{margin-top:28px;border-radius:12px}
+.icon{width:84px;height:84px;border-radius:19px;margin-bottom:14px}
 .scan{color:#526078;font-size:13px;margin:10px 0 0}
 .note{color:#526078;font-size:13px;margin-top:24px;line-height:1.5}
 </style>
-<main><h1>${name}</h1><p class="version">Version ${version}</p>
+<main>${link.icon ? `<img class="icon" src="/icon/${id}" alt="">` : ""}<h1>${name}</h1><p class="version">Version ${version}</p>
 <a class="install" href="${esc(handoff)}">Install</a>
 <br><img class="qr" src="/q/${id}" width="164" height="164" alt="QR code linking to this install page">
 <p class="scan">Scan to open this page on your iPhone</p>
@@ -399,6 +438,7 @@ async function cleanup(env: Env): Promise<void> {
       } else {
         await env.IPA.delete(id);
       }
+      await env.IPA.delete("icon/" + id);
       await env.IPA.delete(entry.key);
     }
     cursor = list.truncated ? list.cursor : undefined;

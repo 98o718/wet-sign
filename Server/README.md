@@ -62,8 +62,10 @@ Uploads with `"permanent": true` are stored under the `meta/app:` R2 key prefix 
 (the hourly cleanup only touches temporary `meta/link:` entries). Metadata is kept in R2 rather
 than KV because R2 is strongly consistent — a freshly uploaded app appears in the list immediately.
 
-- `GET /api/apps` — public list of permanent apps (name, version, bundle ID, size, date).
+- `GET /api/apps` — public list of permanent apps (name, version, bundle ID, size, date, icon flag).
   The iOS Apps tab reads it without a token; keep it open or gate it at the network level.
+- `PUT /api/links/:id/icon` (token) — attach a PNG icon (≤2 MB); served at `GET /icon/:id`,
+  shown on the install page and in the Apps tab. Removed together with the app.
 - Upload and delete still require the `UPLOAD_TOKEN`, so only the owner can publish or
   remove apps. Other users browse and install.
 - Install pages, manifests, and files work through the same `/i/`, `/m/`, `/f/` routes.

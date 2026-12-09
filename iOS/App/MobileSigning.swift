@@ -26,7 +26,7 @@ struct MobileIPA: Sendable {
         self.bundleID = bundleID
         self.name = (plist["CFBundleDisplayName"] as? String) ?? (plist["CFBundleName"] as? String)
             ?? url.deletingPathExtension().lastPathComponent
-        self.version = (plist["CFBundleVersion"] as? String) ?? "1"
+        self.version = (plist["CFBundleShortVersionString"] as? String) ?? (plist["CFBundleVersion"] as? String) ?? "1"
         var iconBytes = [CChar](repeating: 0, count: 4 * 1024 * 1024)
         let iconLength = iconBytes.withUnsafeMutableBufferPointer { buffer in
             wet_sign_read_ipa_icon(url.path, buffer.baseAddress, buffer.count)

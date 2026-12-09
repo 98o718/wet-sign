@@ -12,7 +12,7 @@ By default the manifest service is `api.palera.in`. Set your own service in **Se
 
 ## Apps tab
 
-The **Apps** tab lists permanently stored apps from the configured link server. Anyone with the server address can browse and install; only the owner (with the upload token) can add or remove apps. Tap **+** to upload a signed IPA — apps stay available until the owner removes them. Each row has **Install** and **Share** actions.
+The **Apps** tab lists permanently stored apps from the configured link server with their marketing version and app icon. Anyone with the server address can browse and install; only the owner (with the upload token) can add or remove apps. Tap **+** to upload a signed IPA — apps stay available until the owner removes them. Each row has **Install** and **Share** actions.
 
 ## Configuration profiles
 

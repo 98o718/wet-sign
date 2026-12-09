@@ -567,7 +567,17 @@ private struct AppsScreen: View {
     private func row(_ app: ServerApp) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                SigningGlyph(symbol: "app.badge", fill: SigningTheme.surface)
+                if let iconURL = apps.iconURL(app) {
+                    AsyncImage(url: iconURL) { image in
+                        image.resizable().scaledToFit()
+                    } placeholder: {
+                        SigningGlyph(symbol: "app.badge", fill: SigningTheme.surface)
+                    }
+                    .frame(width: 38, height: 38)
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                } else {
+                    SigningGlyph(symbol: "app.badge", fill: SigningTheme.surface)
+                }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(app.name).font(.subheadline.weight(.semibold))
                     Text("\(app.version) · \(app.bundleID)")

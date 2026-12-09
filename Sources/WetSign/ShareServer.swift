@@ -11,10 +11,11 @@ final class ShareServer: @unchecked Sendable {
     private let file: URL
     private let length: Int64
     private let metadata: AppMetadata
+    private let icon: Data?
     private var publicBase: URL?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
 
-    init(file: URL, metadata: AppMetadata, port: UInt16? = nil) throws {
+    init(file: URL, metadata: AppMetadata, port: UInt16? = nil, icon: Data? = nil) throws {
         let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size > 0 else { throw ShareFailure(message: "The signed IPA is missing or empty.") }
         let parameters = NWParameters.tcp
@@ -24,6 +25,7 @@ final class ShareServer: @unchecked Sendable {
         self.file = file
         length = Int64(size)
         self.metadata = metadata
+        self.icon = icon
     }
 
     func start() async throws -> URL {
@@ -122,6 +124,10 @@ final class ShareServer: @unchecked Sendable {
             sendDocument(qr, type: "image/png", head: head, on: connection)
             return
         }
+        if path == "/icon/\(token)", let icon {
+            sendDocument(icon, type: "image/png", head: head, on: connection)
+            return
+        }
         guard path == "/f/\(token)" else {
             sendHeader("404 Not Found", count: 0, on: connection) { connection.cancel() }
             return
@@ -186,10 +192,11 @@ final class ShareServer: @unchecked Sendable {
             .install{display:inline-block;background:#1F408F;color:#fff;text-decoration:none;font-weight:600;\
             padding:14px 36px;border-radius:999px}
             .qr{margin-top:28px;border-radius:12px;image-rendering:pixelated}
+            .icon{width:84px;height:84px;border-radius:19px;margin-bottom:14px}
             .scan{color:#526078;font-size:13px;margin:10px 0 0}
             .note{color:#526078;font-size:13px;margin-top:24px;line-height:1.5}
             </style>
-            <main><h1>\(name)</h1><p class="version">Version \(version)</p>
+            <main>\(icon == nil ? "" : "<img class=\"icon\" src=\"/icon/\(token)\" alt=\"\">")<h1>\(name)</h1><p class="version">Version \(version)</p>
             <a class="install" href="\(link)">Install</a>
             <br><img class="qr" src="/q/\(token)" width="164" height="164" alt="QR code linking to this install page">
             <p class="scan">Scan to open this page on your iPhone</p>

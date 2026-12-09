@@ -20,6 +20,7 @@ struct ServerApp: Sendable, Identifiable {
     let bundleID: String
     let size: Int
     let created: Date
+    let hasIcon: Bool
 }
 
 /// A base64 configuration profile for moving server settings between devices.
@@ -184,8 +185,13 @@ struct LinkServerClient: Sendable {
                   let version = entry["version"] as? String, let bundleID = entry["bundleID"] as? String,
                   let size = entry["size"] as? Int else { return nil }
             let created = (entry["created"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? Date()
-            return ServerApp(id: id, name: name, version: version, bundleID: bundleID, size: size, created: created)
+            return ServerApp(id: id, name: name, version: version, bundleID: bundleID, size: size,
+                             created: created, hasIcon: entry["icon"] as? Bool ?? false)
         }
+    }
+
+    func uploadIcon(id: String, data: Data) async throws {
+        _ = try await request("PUT", "api/links/\(id)/icon", body: data)
     }
 
     func pageURL(for id: String) -> URL {
@@ -194,6 +200,10 @@ struct LinkServerClient: Sendable {
 
     func manifestURL(for id: String) -> URL {
         base.appendingPathComponent("m").appendingPathComponent(id)
+    }
+
+    func iconURL(for id: String) -> URL {
+        base.appendingPathComponent("icon").appendingPathComponent(id)
     }
 
     private func uploadParts(file: URL, id: String, size: Int,
