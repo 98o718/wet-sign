@@ -297,15 +297,25 @@ private struct SigningSettings: View {
                 .font(.subheadline.weight(.semibold))
                 .accessibilityHidden(true)
             HStack(spacing: 7) {
-                Button("Copy Full Config") { copyProfile(includeToken: true) }
-                    .macSigningButton(appearance: .quiet)
-                    .help("Copy settings including the upload token — keep it private")
-                Button("Copy Reader Config") { copyProfile(includeToken: false) }
-                    .macSigningButton(appearance: .quiet)
-                    .help("Copy settings without the upload token, for other users")
-                Button("Paste from Clipboard") { pasteProfile() }
-                    .macSigningButton(appearance: .quiet)
-                    .help("Apply a configuration profile from the clipboard")
+                Button { copyProfile(includeToken: true) } label: {
+                    Label("Full Config", systemImage: "key")
+                }
+                .macSigningButton(appearance: .quiet)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("Copy settings including the upload token — keep it private")
+                Button { copyProfile(includeToken: false) } label: {
+                    Label("Reader Config", systemImage: "person.2")
+                }
+                .macSigningButton(appearance: .quiet)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("Copy settings without the upload token, for other users")
+                Button { pasteProfile() } label: {
+                    Label("Paste", systemImage: "doc.on.clipboard")
+                }
+                .macSigningButton(appearance: .quiet)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("Apply a configuration profile from the clipboard")
+                Spacer(minLength: 0)
             }
             HStack(spacing: 7) {
                 TextField("Paste config", text: $profileDraft,
