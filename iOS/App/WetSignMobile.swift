@@ -669,31 +669,36 @@ private struct AppsScreen: View {
     }
 
     private func row(_ app: ServerApp) -> some View {
-        HStack(spacing: 12) {
-            appIcon(app)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(app.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text("\(app.version) · \(app.bundleID)")
-                    .font(.footnote)
-                    .foregroundStyle(SigningTheme.muted)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text(ByteCountFormatter.string(fromByteCount: Int64(app.size), countStyle: .file))
-                    .font(.caption)
-                    .foregroundStyle(SigningTheme.muted)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                appIcon(app)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(app.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text("\(app.version) · \(ByteCountFormatter.string(fromByteCount: Int64(app.size), countStyle: .file))")
+                        .font(.footnote)
+                        .foregroundStyle(SigningTheme.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Button { apps.install(app) } label: {
+                    Text("Install")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SigningTheme.ink)
+                        .padding(.horizontal, 18)
+                        .frame(height: 30)
+                        .background(SigningTheme.tint, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Install \(app.name)")
             }
-            Spacer(minLength: 8)
-            Button { apps.install(app) } label: {
-                Text("Install")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(SigningTheme.ink)
-                    .padding(.horizontal, 18)
-                    .frame(height: 30)
-                    .background(SigningTheme.tint, in: Capsule())
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Install \(app.name)")
+            Text(app.bundleID)
+                .font(.system(.caption, design: .monospaced))
+                .foregroundStyle(SigningTheme.muted)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+                .padding(.leading, 64)
         }
         .padding(.vertical, 6)
         .contentShape(Rectangle())
@@ -705,6 +710,11 @@ private struct AppsScreen: View {
                 ShareLink(item: url) {
                     Label("Share Link", systemImage: "square.and.arrow.up")
                 }
+            }
+            Button {
+                UIPasteboard.general.string = app.bundleID
+            } label: {
+                Label("Copy Bundle ID", systemImage: "doc.on.doc")
             }
             if apps.isOwner {
                 Button(role: .destructive) { deleting = app } label: {
