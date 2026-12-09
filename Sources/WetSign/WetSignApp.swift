@@ -188,7 +188,11 @@ private struct AirDropRings: Shape {
         let unit = min(rect.width, rect.height) / 64
         let center = CGPoint(x: rect.midX, y: rect.midY - unit)
         for radius in [26.0, 18.0, 10.0] {
-            path.addArc(center: center, radius: radius * unit,
+            let r = radius * unit
+            // Each arc is its own subpath (SVG "M … A …"); without the move, addArc
+            // would connect consecutive arcs with a straight chord across the notch.
+            path.move(to: CGPoint(x: center.x + r * cos(2 * .pi / 3), y: center.y + r * sin(2 * .pi / 3)))
+            path.addArc(center: center, radius: r,
                         startAngle: .radians(2 * .pi / 3), endAngle: .radians(.pi / 3 + 2 * .pi),
                         clockwise: false)
         }
