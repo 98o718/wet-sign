@@ -53,21 +53,30 @@ final class AppsPublish: ObservableObject {
                 if let icon {
                     try? await client.uploadIcon(id: url.lastPathComponent, data: icon)
                 }
+                // Published successfully: the server owns the app now, nothing to clean up.
+                self.linkID = nil
+                self.client = nil
+                self.operation = nil
                 self.state = .done(metadata.name)
                 try? await Task.sleep(for: .seconds(4))
                 if case .done = self.state { self.state = .idle }
             } catch is CancellationError {
                 // cancel() already reset the state.
             } catch {
+                self.linkID = nil
+                self.client = nil
                 self.state = .failed((error as? LinkServerError)?.message ?? error.localizedDescription)
             }
         }
     }
 
     func cancel() {
+        var inFlight = false
+        if case .publishing = state { inFlight = true }
         operation?.cancel()
         operation = nil
-        if let linkID, let client {
+        // Only an interrupted upload needs server-side cleanup; published apps stay.
+        if inFlight, let linkID, let client {
             Task.detached { try? await client.delete(id: linkID) }
         }
         linkID = nil
