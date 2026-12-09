@@ -267,6 +267,7 @@ final class WetSignModel: ObservableObject {
         publishLinkID = nil
         let client = LinkServerClient(base: base, token: token)
         let metadata = AppMetadata(bundleID: result.bundleID, name: result.name, version: result.version)
+        let started = Date()
         publishOperation = Task { [weak self] in
             guard let self else { return }
             do {
@@ -282,6 +283,10 @@ final class WetSignModel: ObservableObject {
                 if let icon = result.icon {
                     try? await client.uploadIcon(id: url.lastPathComponent, data: icon)
                 }
+                guard !Task.isCancelled else { return }
+                self.publishProgress = 1
+                let elapsed = Date().timeIntervalSince(started)
+                if elapsed < 0.6 { try? await Task.sleep(for: .seconds(0.6 - elapsed)) }
                 guard !Task.isCancelled else { return }
                 self.publishing = false
                 self.publishLinkID = nil
@@ -373,6 +378,7 @@ final class AppsModel: ObservableObject {
         uploadName = nil
         uploadError = nil
         uploadLinkID = nil
+        let started = Date()
         defer {
             uploading = false
             uploadName = nil
@@ -399,6 +405,10 @@ final class AppsModel: ObservableObject {
             if let icon = ipa.icon {
                 try? await client.uploadIcon(id: url.lastPathComponent, data: icon)
             }
+            // Small files upload almost instantly; hold the finished bar briefly so it reads as progress.
+            uploadProgress = 1
+            let elapsed = Date().timeIntervalSince(started)
+            if elapsed < 0.6 { try? await Task.sleep(for: .seconds(0.6 - elapsed)) }
             await load()
         } catch is CancellationError {
             // cancelUpload() already reset the state.
