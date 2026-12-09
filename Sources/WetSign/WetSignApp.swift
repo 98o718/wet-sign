@@ -128,6 +128,9 @@ private final class AirDropPresentation: NSObject, NSSharingServiceDelegate {
     weak var anchor: NSView?
     private let service = NSSharingService(named: .sendViaAirDrop)
 
+    /// The system AirDrop icon from the sharing service (SF Symbols has no AirDrop glyph).
+    var icon: NSImage? { service?.image }
+
     func share(_ file: URL) -> Bool {
         let items = [file as NSURL]
         guard let service, service.canPerform(withItems: items) else { return false }
@@ -1033,9 +1036,16 @@ private struct SignerView: View {
                 .macSigningButton()
                 .fixedSize(horizontal: true, vertical: false)
             Button { shareViaAirDrop(file) } label: {
-                Image(systemName: "dot.radiowaves.left.and.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 16)
+                if let icon = airDrop.icon {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 15, height: 15)
+                } else {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 16)
+                }
             }
             .macSigningButton(appearance: .quiet)
             .fixedSize(horizontal: true, vertical: false)
