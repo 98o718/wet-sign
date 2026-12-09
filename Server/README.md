@@ -1,12 +1,12 @@
 # Wet Sign link server
 
 A Cloudflare Worker that generates install manifests (replacing `api.palera.in`) and hosts
-temporary install links for signed IPAs. Storage is R2, link metadata is KV, expired links
-are cleaned up by an hourly cron. Everything fits the Cloudflare free plan:
+temporary install links for signed IPAs. Storage and link metadata live in R2 (strongly
+consistent), and expired links are cleaned up by an hourly cron. Everything fits the
+Cloudflare free plan:
 
 - Workers: 100,000 requests/day
 - R2: 10 GB storage, 1M writes + 10M reads/month, **free egress**
-- KV: 100k reads / 1k writes per day
 - Access (optional): up to 50 users
 
 ## What you need
@@ -22,7 +22,6 @@ are cleaned up by an hourly cron. Everything fits the Cloudflare free plan:
 cd Server
 npm install
 npx wrangler login                          # opens the browser, click Allow
-npx wrangler kv namespace create LINKS      # paste the returned id into wrangler.toml
 npx wrangler r2 bucket create wet-sign-ipas
 openssl rand -hex 32                        # generate an upload token
 npx wrangler secret put UPLOAD_TOKEN        # paste the token
@@ -59,8 +58,9 @@ and cannot complete an Access login; those paths stay protected by unguessable l
 
 ## Permanent apps (iOS Apps tab)
 
-Uploads with `"permanent": true` are stored under the `app:` KV prefix and **never expire**
-(the hourly cleanup only touches temporary `link:` entries).
+Uploads with `"permanent": true` are stored under the `meta/app:` R2 key prefix and **never expire**
+(the hourly cleanup only touches temporary `meta/link:` entries). Metadata is kept in R2 rather
+than KV because R2 is strongly consistent — a freshly uploaded app appears in the list immediately.
 
 - `GET /api/apps` — public list of permanent apps (name, version, bundle ID, size, date).
   The iOS Apps tab reads it without a token; keep it open or gate it at the network level.

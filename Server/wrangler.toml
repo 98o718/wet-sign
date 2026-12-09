@@ -7,12 +7,6 @@ compatibility_date = "2026-12-01"
 binding = "IPA"
 bucket_name = "wet-sign-ipas"
 
-# Create the namespace with: wrangler kv namespace create LINKS
-# then paste the returned id here.
-[[kv_namespaces]]
-binding = "LINKS"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
-
 [triggers]
 crons = ["0 * * * *"]
 
@@ -21,6 +15,6 @@ LINK_TTL_HOURS = "24"
 MAX_IPA_BYTES = "2147483648"
 
 # After attaching a domain, uncomment and adjust:
-# [[routes]]
-# pattern = "share.example.com"
-# custom_domain = true
+[[routes]]
+pattern = "ipa.fettuccine.qzz.io"
+custom_domain = true

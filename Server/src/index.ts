@@ -2,7 +2,6 @@ import qrcode from "qrcode-generator";
 
 export interface Env {
   IPA: R2Bucket;
-  LINKS: KVNamespace;
   UPLOAD_TOKEN?: string;
   LINK_TTL_HOURS: string;
   MAX_IPA_BYTES: string;
@@ -87,10 +86,15 @@ function ttlHours(env: Env): number {
   return Number.isFinite(hours) && hours > 0 ? hours : 24;
 }
 
+// Records live in R2 (strongly consistent) under meta/link:<id> and meta/app:<id>.
+async function putRecord(env: Env, key: string, link: LinkRecord): Promise<void> {
+  await env.IPA.put("meta/" + key, JSON.stringify(link));
+}
+
 async function find(env: Env, id: string): Promise<{ key: string; link: LinkRecord } | null> {
   for (const prefix of ["link:", "app:"]) {
-    const raw = await env.LINKS.get(prefix + id);
-    if (raw) return { key: prefix + id, link: JSON.parse(raw) as LinkRecord };
+    const object = await env.IPA.get("meta/" + prefix + id);
+    if (object) return { key: prefix + id, link: JSON.parse(await object.text()) as LinkRecord };
   }
   return null;
 }
@@ -181,7 +185,7 @@ async function createLink(request: Request, env: Env): Promise<Response> {
     expires: permanent ? Number.MAX_SAFE_INTEGER : now + ttlHours(env) * 3_600_000,
     permanent: permanent || undefined,
   };
-  await env.LINKS.put((permanent ? "app:" : "link:") + id, JSON.stringify(link));
+  await putRecord(env, (permanent ? "app:" : "link:") + id, link);
   return json({ id, uploadId: upload?.uploadId ?? null, expires: link.expires });
 }
 
@@ -200,9 +204,7 @@ async function putWholeFile(request: Request, env: Env, url: URL, id: string): P
   found.link.status = "live";
   if (!found.link.permanent) found.link.expires = Date.now() + ttlHours(env) * 3_600_000;
   delete found.link.uploadId;
-  await env.LINKS.put(found.key, JSON.stringify(found.link), found.link.permanent ? undefined : {
-    expirationTtl: Math.ceil(ttlHours(env) * 3600) + 3600,
-  });
+  await putRecord(env, found.key, found.link);
   return json({ url: `${url.origin}/i/${id}`, expires: found.link.expires });
 }
 
@@ -217,7 +219,8 @@ async function uploadPart(request: Request, env: Env, id: string, partNumber: nu
   if (!Number.isFinite(length) || length <= 0 || length > CHUNK_LIMIT) {
     return json({ error: "Part must be 1 byte to 90 MB" }, 413);
   }
-  const part = await env.IPA.uploadPart(id, found.link.uploadId, partNumber, request.body as ReadableStream);
+  const multipart = await env.IPA.resumeMultipartUpload(id, found.link.uploadId);
+  const part = await multipart.uploadPart(partNumber, request.body as ReadableStream);
   return json({ partNumber, etag: part.etag });
 }
 
@@ -235,13 +238,12 @@ async function completeLink(request: Request, env: Env, url: URL, id: string): P
     .filter((p) => Number.isInteger(p.partNumber) && p.partNumber >= 1 && typeof p.etag === "string")
     .sort((a, b) => a.partNumber - b.partNumber);
   if (parts.length === 0) return json({ error: "No parts" }, 400);
-  await env.IPA.completeMultipartUpload(id, found.link.uploadId, parts);
+  const multipart = await env.IPA.resumeMultipartUpload(id, found.link.uploadId);
+  await multipart.complete(parts);
   found.link.status = "live";
   if (!found.link.permanent) found.link.expires = Date.now() + ttlHours(env) * 3_600_000;
   delete found.link.uploadId;
-  await env.LINKS.put(found.key, JSON.stringify(found.link), found.link.permanent ? undefined : {
-    expirationTtl: Math.ceil(ttlHours(env) * 3600) + 3600,
-  });
+  await putRecord(env, found.key, found.link);
   return json({ url: `${url.origin}/i/${id}`, expires: found.link.expires });
 }
 
@@ -251,14 +253,15 @@ async function deleteLink(request: Request, env: Env, id: string): Promise<Respo
   if (!found) return new Response(null, { status: 204 });
   if (found.link.status === "uploading" && found.link.uploadId) {
     try {
-      await env.IPA.abortMultipartUpload(id, found.link.uploadId);
+      const multipart = await env.IPA.resumeMultipartUpload(id, found.link.uploadId);
+      await multipart.abort();
     } catch {
       // The multipart upload may already be gone.
     }
   } else {
     await env.IPA.delete(id);
   }
-  await env.LINKS.delete(found.key);
+  await env.IPA.delete("meta/" + found.key);
   return new Response(null, { status: 204 });
 }
 
@@ -266,14 +269,14 @@ async function listApps(env: Env): Promise<Response> {
   const apps: { id: string; name: string; version: string; bundleID: string; size: number; created: number }[] = [];
   let cursor: string | undefined;
   do {
-    const list = await env.LINKS.list({ prefix: "app:", cursor });
-    for (const key of list.keys) {
-      const raw = await env.LINKS.get(key.name);
-      if (!raw) continue;
-      const link = JSON.parse(raw) as LinkRecord;
+    const list = await env.IPA.list({ prefix: "meta/app:", cursor });
+    for (const entry of list.objects) {
+      const object = await env.IPA.get(entry.key);
+      if (!object) continue;
+      const link = JSON.parse(await object.text()) as LinkRecord;
       if (link.status !== "live") continue;
       apps.push({
-        id: key.name.slice("app:".length),
+        id: entry.key.slice("meta/app:".length),
         name: link.name,
         version: link.version,
         bundleID: link.bundleID,
@@ -281,7 +284,7 @@ async function listApps(env: Env): Promise<Response> {
         created: link.created,
       });
     }
-    cursor = list.list_complete ? undefined : list.cursor;
+    cursor = list.truncated ? list.cursor : undefined;
   } while (cursor);
   apps.sort((a, b) => b.created - a.created);
   return json({ apps });
@@ -346,7 +349,8 @@ async function installManifest(env: Env, url: URL, id: string): Promise<Response
 async function serveIPA(request: Request, env: Env, id: string): Promise<Response> {
   const link = await liveRecord(env, id);
   if (!link) return new Response("Link expired", { status: 410 });
-  const object = await env.IPA.get(id, { range: request.headers });
+  const rangeHeader = request.headers.get("range");
+  const object = await env.IPA.get(id, rangeHeader ? { range: request.headers } : undefined);
   if (!object) return new Response("Not found", { status: 404 });
   const headers = new Headers();
   object.writeHttpMetadata(headers);
@@ -354,7 +358,7 @@ async function serveIPA(request: Request, env: Env, id: string): Promise<Respons
   headers.set("Accept-Ranges", "bytes");
   headers.set("Cache-Control", "no-store");
   headers.set("ETag", object.httpEtag);
-  if (object.range) {
+  if (rangeHeader && object.range) {
     const offset = "offset" in object.range ? object.range.offset ?? 0 : object.size - (object.range.suffix ?? 0);
     const length = "length" in object.range ? object.range.length ?? object.size - offset : object.range.suffix ?? object.size;
     headers.set("Content-Range", `bytes ${offset}-${offset + length - 1}/${object.size}`);
@@ -377,25 +381,26 @@ async function cleanup(env: Env): Promise<void> {
   const now = Date.now();
   let cursor: string | undefined;
   do {
-    const list = await env.LINKS.list({ prefix: "link:", cursor });
-    for (const key of list.keys) {
-      const raw = await env.LINKS.get(key.name);
-      if (!raw) continue;
-      const link = JSON.parse(raw) as LinkRecord;
-      const id = key.name.slice("link:".length);
+    const list = await env.IPA.list({ prefix: "meta/link:", cursor });
+    for (const entry of list.objects) {
+      const object = await env.IPA.get(entry.key);
+      if (!object) continue;
+      const link = JSON.parse(await object.text()) as LinkRecord;
+      const id = entry.key.slice("meta/link:".length);
       const staleUpload = link.status === "uploading" && now - link.created > 3_600_000;
       if (link.expires >= now && !staleUpload) continue;
       if (link.status === "uploading" && link.uploadId) {
         try {
-          await env.IPA.abortMultipartUpload(id, link.uploadId);
+          const multipart = await env.IPA.resumeMultipartUpload(id, link.uploadId);
+          await multipart.abort();
         } catch {
           // Already aborted or completed elsewhere.
         }
       } else {
         await env.IPA.delete(id);
       }
-      await env.LINKS.delete(key.name);
+      await env.IPA.delete(entry.key);
     }
-    cursor = list.list_complete ? undefined : list.cursor;
+    cursor = list.truncated ? list.cursor : undefined;
   } while (cursor);
 }
