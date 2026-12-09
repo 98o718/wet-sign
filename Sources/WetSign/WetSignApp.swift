@@ -535,6 +535,7 @@ private struct SignerView: View {
     @State private var signedFile: URL?
     @State private var airDrop = AirDropPresentation()
     @StateObject private var linkShare = InstallLinkShare()
+    @StateObject private var appsPublish = AppsPublish()
     @State private var copiedLink = false
     @State private var shareFailure: String?
     @State private var failure: String?
@@ -565,7 +566,10 @@ private struct SignerView: View {
         .tint(SigningTheme.ink)
         .task { await restoreCredentials() }
         .task(id: selection?.id) { await loadAppInfo() }
-        .onDisappear { linkShare.stop() }
+        .onDisappear {
+            linkShare.stop()
+            appsPublish.cancel()
+        }
         .alert("Remove saved signing credentials?", isPresented: $confirmingForget) {
             Button("Remove", role: .destructive, action: forgetCredentials)
             Button("Cancel", role: .cancel) {}
@@ -871,14 +875,66 @@ private struct SignerView: View {
     }
 
     private func resultRow(_ file: URL) -> some View {
-        HStack(spacing: 8) {
-            resultIdentity(file)
-            resultActions(file)
+        Group {
+            if case .publishing(let fraction) = appsPublish.state {
+                publishProgressRow(fraction)
+            } else if case .done(let name) = appsPublish.state {
+                publishDoneRow(name)
+            } else {
+                HStack(spacing: 8) {
+                    resultIdentity(file)
+                    resultActions(file)
+                }
+            }
         }
         .padding(8)
         .workspaceGlass(tint: SigningTheme.success.opacity(0.20), in: RoundedRectangle(cornerRadius: 14))
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: linkShare.phase)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: appsPublish.state)
         .onChange(of: linkShare.phase) { _ in copiedLink = false }
+    }
+
+    private func publishProgressRow(_ fraction: Double) -> some View {
+        HStack(spacing: 8) {
+            ProgressView()
+                .controlSize(.small)
+                .frame(width: 32, height: 32)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Adding to Apps…")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SigningTheme.success)
+                Text("\(Int(fraction * 100))%")
+                    .font(.footnote)
+                    .foregroundStyle(SigningTheme.muted)
+            }
+            Spacer(minLength: 0)
+            Button("Cancel") { appsPublish.cancel() }
+                .macSigningButton(appearance: .quiet, destructive: true)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    private func publishDoneRow(_ name: String) -> some View {
+        HStack(spacing: 8) {
+            SigningGlyph(symbol: "checkmark", size: 32, foreground: SigningTheme.success, fill: SigningTheme.surface)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Added to Apps")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SigningTheme.success)
+                Text(name)
+                    .font(.footnote)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 0)
+            Button { appsPublish.cancel() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 18)
+            }
+            .macSigningButton(appearance: .quiet)
+            .accessibilityLabel("Dismiss")
+        }
     }
 
     @ViewBuilder
@@ -1001,6 +1057,25 @@ private struct SignerView: View {
                         .frame(maxWidth: 280, alignment: .leading)
                 }
             }
+            if appsPublish.available {
+                Button { appsPublish.publish(ipa: file) } label: {
+                    Image(systemName: "plus.app")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 16)
+                }
+                .macSigningButton(appearance: .quiet)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("Add to Apps — upload to the permanent library")
+                .accessibilityLabel("Add to Apps")
+                .disabled(signing || keychainBusy)
+                .popover(isPresented: appsPublishFailurePresented, arrowEdge: .bottom) {
+                    if case .failed(let message) = appsPublish.state {
+                        Text(message)
+                            .padding(14)
+                            .frame(maxWidth: 280, alignment: .leading)
+                    }
+                }
+            }
             dismissButton
         }
     }
@@ -1008,6 +1083,7 @@ private struct SignerView: View {
     private var dismissButton: some View {
         Button {
             linkShare.stop()
+            appsPublish.cancel()
             shareFailure = nil
             signedFile = nil
         } label: {
@@ -1024,6 +1100,13 @@ private struct SignerView: View {
         Binding(
             get: { if case .failed = linkShare.phase { return true } else { return false } },
             set: { if !$0 { linkShare.clearFailure() } }
+        )
+    }
+
+    private var appsPublishFailurePresented: Binding<Bool> {
+        Binding(
+            get: { if case .failed = appsPublish.state { return true } else { return false } },
+            set: { if !$0 { appsPublish.clearFailure() } }
         )
     }
 
@@ -1184,6 +1267,7 @@ private struct SignerView: View {
         failure = nil
         signedFile = nil
         linkShare.stop()
+        appsPublish.cancel()
         signing = true
         Task {
             defer { signing = false }
