@@ -15,7 +15,6 @@ install -m 755 "$binary_directory/WetSign" "$app/Contents/MacOS/WetSign"
 install -m 644 Resources/Info.plist "$app/Contents/Info.plist"
 deployment_target=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' Resources/Info.plist)
 Scripts/build-zsign.sh "$app/Contents" "$deployment_target"
-Scripts/build-cloudflared.sh "$app/Contents"
 
 swiftc -parse-as-library Scripts/make-icon.swift -o "$staging/make-icon"
 "$staging/make-icon" Resources/WetSignStampSource.png \
@@ -28,7 +27,6 @@ done
 iconutil -c icns "$staging/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"
 
 codesign --force --sign - "$app/Contents/MacOS/zsign"
-codesign --force --sign - "$app/Contents/MacOS/cloudflared"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 destination="$PWD/build/Wet Sign.app"

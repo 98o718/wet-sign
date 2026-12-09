@@ -30,8 +30,6 @@ struct LinkConfigProfile: Codable {
     var server: String?
     var token: String?
     var prefix: String?
-    var tunnelHost: String?
-    var tunnelToken: String?
 }
 
 enum LinkConfigCodec {
@@ -39,10 +37,8 @@ enum LinkConfigCodec {
         var profile = LinkConfigProfile()
         profile.server = LinkServerSettings.serverURL?.absoluteString
         profile.prefix = UserDefaults.standard.string(forKey: BundleID.prefixPreferenceKey)
-        profile.tunnelHost = LinkServerSettings.tunnelHostname
         if includeToken {
             profile.token = LinkServerSettings.uploadToken
-            profile.tunnelToken = LinkServerSettings.tunnelToken
         }
         guard let data = try? JSONEncoder().encode(profile) else { return nil }
         return data.base64EncodedString()
@@ -60,8 +56,6 @@ enum LinkConfigCodec {
             LinkServerSettings.serverURL = nil
         }
         LinkServerSettings.setUploadToken(profile.token)
-        LinkServerSettings.tunnelHostname = profile.tunnelHost
-        LinkServerSettings.setTunnelToken(profile.tunnelToken)
         if let prefix = profile.prefix {
             UserDefaults.standard.set(prefix, forKey: BundleID.prefixPreferenceKey)
         }
@@ -71,7 +65,6 @@ enum LinkConfigCodec {
 
 enum LinkServerSettings {
     static let urlKey = "LinkServerURL"
-    static let tunnelHostKey = "LinkTunnelHostname"
     private static let service = "local.wet.app.links"
 
     static var serverURL: URL? {
@@ -79,20 +72,8 @@ enum LinkServerSettings {
         set { UserDefaults.standard.set(newValue?.absoluteString ?? "", forKey: urlKey) }
     }
 
-    static var tunnelHostname: String? {
-        get {
-            let raw = (UserDefaults.standard.string(forKey: tunnelHostKey) ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            return raw.isEmpty ? nil : raw
-        }
-        set { UserDefaults.standard.set(newValue ?? "", forKey: tunnelHostKey) }
-    }
-
     static var uploadToken: String? { keychainValue(account: "upload-token") }
     static func setUploadToken(_ value: String?) { storeKeychainValue(value, account: "upload-token") }
-
-    static var tunnelToken: String? { keychainValue(account: "tunnel-token") }
-    static func setTunnelToken(_ value: String?) { storeKeychainValue(value, account: "tunnel-token") }
 
     static func normalized(_ raw: String?) -> URL? {
         let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

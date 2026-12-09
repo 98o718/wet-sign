@@ -77,21 +77,8 @@ Both apps can export their settings as a base64 JSON profile and apply a pasted 
 - **Full config** includes the upload token — for the owner's own devices.
 - **Reader config** omits the token — for other users; applying it removes upload access.
 
-Payload: `{"v":1,"server":"https://…","token":"…","prefix":"…","tunnelHost":"…","tunnelToken":"…"}`
+Payload: `{"v":1,"server":"https://…","token":"…","prefix":"…"}`
 (optional fields omitted). Applying a profile replaces the current server settings.
-
-## Named tunnel (optional, macOS only)
-
-An alternative to the server when you do not want to store IPAs in R2. The Mac serves
-the IPA itself through a stable hostname; the link works while the Mac is online.
-
-1. Dashboard → Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared.
-2. Copy the tunnel token.
-3. Public hostname: e.g. `share.example.com`, service `http://localhost:8765`.
-4. macOS Settings → Cloudflare tunnel → hostname + token.
-
-With no server and no named tunnel configured, **Share Link** falls back to a temporary
-random `*.trycloudflare.com` quick tunnel.
 
 ## Limits and behavior
 

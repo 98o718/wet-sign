@@ -91,20 +91,7 @@ npx wrangler deploy                      # деплой
 Как это работает: получатель открывает ссылку `/i/<id>` → видит экран Cloudflare →
 вводит свою почту → получает одноразовый код → вводит код → попадает на страницу установки.
 
-## 7. Именованный туннель 👤 (опционально, альтернатива R2)
-
-Нужен, если хотите шарить с Mac без хранения IPA в R2, но со стабильным адресом.
-Если настроен сервер (шаги 3–5), туннель не обязателен.
-
-1. **Zero Trust** → **Networks** → **Tunnels** → **Create a tunnel** → **Cloudflared**.
-2. Имя: `wet-sign` → **Save tunnel**.
-3. Скопируйте **tunnel token** (длинная строка).
-4. Вкладка **Public Hostname** → **Add a public hostname**:
-   - Subdomain: `tunnel` (НЕ `share`, если там уже Worker!), домен: `example.com`;
-   - Service: Type **HTTP**, URL **`localhost:8765`**.
-5. В macOS-приложении: **Settings → Cloudflare tunnel** → hostname `tunnel.example.com` + токен.
-
-## 8. Настройка приложений 👤
+## 7. Настройка приложений 👤
 
 Возьмите у меня URL сервера и UPLOAD_TOKEN (или готовую b64-строку профиля).
 

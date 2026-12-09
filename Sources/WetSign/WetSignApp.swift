@@ -169,8 +169,6 @@ private struct SigningSettings: View {
     @State private var draft = ""
     @State private var serverDraft = ""
     @State private var tokenDraft = ""
-    @State private var tunnelHostDraft = ""
-    @State private var tunnelTokenDraft = ""
     @State private var profileDraft = ""
     @State private var profileStatus: String?
     @State private var profileFailed = false
@@ -189,7 +187,6 @@ private struct SigningSettings: View {
                 .accessibilityAddTraits(.isHeader)
             prefixField
             linkServerField
-            tunnelField
             profileField
 
             HStack(spacing: 8) {
@@ -218,8 +215,6 @@ private struct SigningSettings: View {
             draft = prefix
             serverDraft = LinkServerSettings.serverURL?.absoluteString ?? ""
             tokenDraft = LinkServerSettings.uploadToken ?? ""
-            tunnelHostDraft = LinkServerSettings.tunnelHostname ?? ""
-            tunnelTokenDraft = LinkServerSettings.tunnelToken ?? ""
         }
     }
 
@@ -287,35 +282,6 @@ private struct SigningSettings: View {
         .signingSurface()
     }
 
-    private var tunnelField: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Cloudflare tunnel (optional)")
-                .font(.subheadline.weight(.semibold))
-                .accessibilityHidden(true)
-            TextField("Tunnel hostname", text: $tunnelHostDraft,
-                      prompt: Text("share.example.com").foregroundColor(SigningTheme.muted))
-                .textFieldStyle(.plain)
-                .font(.system(.body, design: .monospaced))
-                .padding(.horizontal, 10)
-                .frame(height: 34)
-                .signingSurface(radius: SigningTheme.controlRadius, fill: SigningTheme.input)
-                .macPointerFeedback(in: RoundedRectangle(cornerRadius: SigningTheme.controlRadius))
-            SecureField("Tunnel token", text: $tunnelTokenDraft,
-                        prompt: Text("Tunnel token").foregroundColor(SigningTheme.muted))
-                .textFieldStyle(.plain)
-                .padding(.horizontal, 10)
-                .frame(height: 34)
-                .signingSurface(radius: SigningTheme.controlRadius, fill: SigningTheme.input)
-                .macPointerFeedback(in: RoundedRectangle(cornerRadius: SigningTheme.controlRadius))
-            Text("Named tunnel used when no server is configured. Leave blank for a temporary random link.")
-                .font(.footnote)
-                .foregroundStyle(SigningTheme.muted)
-                .lineLimit(2, reservesSpace: true)
-        }
-        .padding(16)
-        .signingSurface()
-    }
-
     private var profileField: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Configuration profile")
@@ -368,8 +334,6 @@ private struct SigningSettings: View {
             profileDraft = ""
             serverDraft = LinkServerSettings.serverURL?.absoluteString ?? ""
             tokenDraft = LinkServerSettings.uploadToken ?? ""
-            tunnelHostDraft = LinkServerSettings.tunnelHostname ?? ""
-            tunnelTokenDraft = LinkServerSettings.tunnelToken ?? ""
             profileStatus = "Configuration applied."
             profileFailed = false
         } else {
@@ -383,8 +347,6 @@ private struct SigningSettings: View {
         prefix = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         LinkServerSettings.serverURL = LinkServerSettings.normalized(serverDraft)
         LinkServerSettings.setUploadToken(tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines))
-        LinkServerSettings.tunnelHostname = tunnelHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        LinkServerSettings.setTunnelToken(tunnelTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines))
         close()
     }
 }
@@ -897,7 +859,7 @@ private struct SignerView: View {
                     Text("Creating install link…")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(SigningTheme.success)
-                    Text(linkShare.detail ?? "Opening a temporary tunnel for this IPA")
+                    Text(linkShare.detail ?? "Uploading to the link server…")
                         .font(.footnote)
                         .foregroundStyle(SigningTheme.muted)
                         .lineLimit(1)
@@ -921,7 +883,7 @@ private struct SignerView: View {
                 .accessibilityElement(children: .combine)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .help("Anyone with this link can install the app while Wet Sign stays open and this Mac is awake.\n"
+            .help("Anyone with this link can install the app. The link expires after 24 hours.\n"
                 + "Only devices registered in your provisioning profile can complete the install.")
         default:
             HStack(spacing: 8) {
@@ -973,7 +935,7 @@ private struct SignerView: View {
             }
             .macSigningButton(appearance: .quiet, destructive: true)
             .fixedSize(horizontal: true, vertical: false)
-            .help("Close the tunnel and retire this link")
+            .help("Retire this install link")
             dismissButton
         default:
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
