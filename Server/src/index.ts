@@ -431,7 +431,7 @@ h1{font-size:24px;margin:0 0 6px}
 </style>
 <main>${iconHTML}<h1>${name}</h1><p class="version">Version ${version}</p>
 <a class="install" href="${esc(handoff)}">Install</a>
-<br><img class="qr" src="/q/${id}" width="164" height="164" alt="QR code linking to this install page">
+<br><img class="qr" src="/q/${id}${readQuery(env)}" width="164" height="164" alt="QR code linking to this install page">
 <p class="scan">Scan to open this page on your iPhone</p>
 <p class="note">${link.permanent
     ? "This link stays available until the owner removes it."
