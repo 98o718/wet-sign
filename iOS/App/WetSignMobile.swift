@@ -669,7 +669,7 @@ private struct AppsScreen: View {
     }
 
     private func row(_ app: ServerApp) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             appIcon(app)
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.name).font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -678,18 +678,18 @@ private struct AppsScreen: View {
                     .foregroundStyle(SigningTheme.muted)
                     .lineLimit(1)
                 Text(app.bundleID)
-                    .font(.system(.caption, design: .monospaced))
+                    .font(.caption)
                     .foregroundStyle(SigningTheme.muted)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
             Button { apps.install(app) } label: {
                 Text("Install")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(SigningTheme.ink)
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, 14)
                     .frame(height: 30)
                     .background(SigningTheme.tint, in: Capsule())
                     .contentShape(Capsule())
@@ -726,12 +726,12 @@ private struct AppsScreen: View {
             AsyncImage(url: iconURL) { image in
                 image.resizable().scaledToFit()
             } placeholder: {
-                RoundedRectangle(cornerRadius: 12).fill(SigningTheme.tint)
+                RoundedRectangle(cornerRadius: 11).fill(SigningTheme.tint)
             }
-            .frame(width: 52, height: 52)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .frame(width: 48, height: 48)
+            .clipShape(RoundedRectangle(cornerRadius: 11))
         } else {
-            SigningGlyph(symbol: "app.badge", size: 52, fill: SigningTheme.surface)
+            SigningGlyph(symbol: "app.badge", size: 48, fill: SigningTheme.surface)
         }
     }
 
