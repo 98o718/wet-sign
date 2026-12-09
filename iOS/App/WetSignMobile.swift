@@ -554,7 +554,7 @@ private struct AppsScreen: View {
                     set: { if !$0 { deleting = nil } }
                 )) {
                     Button("Remove", role: .destructive) {
-                        if let app = deleting { Task { await apps.remove(app) } }
+                        if let app = deleting { apps.remove(app) }
                     }
                     Button("Cancel", role: .cancel) {}
                 } message: {
@@ -570,6 +570,10 @@ private struct AppsScreen: View {
                 uploadCard
             }
             if let error = apps.uploadError {
+                SigningNotice(message: error, isError: true)
+                    .padding(.horizontal, 20)
+            }
+            if let error = apps.removeError {
                 SigningNotice(message: error, isError: true)
                     .padding(.horizontal, 20)
             }

@@ -342,6 +342,7 @@ final class AppsModel: ObservableObject {
     @Published private(set) var uploadProgress: Double = 0
     @Published private(set) var uploadName: String?
     @Published private(set) var uploadError: String?
+    @Published private(set) var removeError: String?
     @Published var installStatus: String?
 
     private var uploadTask: Task<Void, Never>?
@@ -363,6 +364,7 @@ final class AppsModel: ObservableObject {
         }
         loading = true
         loadError = nil
+        removeError = nil
         defer { loading = false }
         do {
             apps = try await client.listApps()
@@ -437,13 +439,24 @@ final class AppsModel: ObservableObject {
         }
     }
 
-    func remove(_ app: ServerApp) async {
-        guard let client, isOwner else { return }
-        do {
-            try await client.delete(id: app.id)
-            apps.removeAll { $0.id == app.id }
-        } catch {
-            loadError = (error as? LinkServerError)?.message ?? error.localizedDescription
+    func remove(_ app: ServerApp) {
+        guard let client, isOwner, let index = apps.firstIndex(where: { $0.id == app.id }) else { return }
+        // Optimistic removal: the row disappears immediately; restore it if the server rejects.
+        withAnimation(.easeOut(duration: 0.2)) {
+            apps.remove(at: index)
+        }
+        removeError = nil
+        Task { [weak self] in
+            do {
+                try await client.delete(id: app.id)
+            } catch {
+                guard let self else { return }
+                if !self.apps.contains(where: { $0.id == app.id }) {
+                    self.apps.append(app)
+                    self.apps.sort { $0.created > $1.created }
+                }
+                self.removeError = (error as? LinkServerError)?.message ?? error.localizedDescription
+            }
         }
     }
 
