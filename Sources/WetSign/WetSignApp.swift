@@ -163,16 +163,19 @@ private struct AirDropAnchor: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) { presentation.anchor = view }
 }
 
-/// Monochrome AirDrop-style radar glyph: concentric rings with a bottom notch and a center dot.
+/// Monochrome AirDrop radar glyph, transcribed 1:1 from Resources/AirDropGlyph.svg
+/// (64×64 viewBox: arcs r26/18/10 centered at (32,31), stroke 3.5, dot r2.7).
 private struct AirDropGlyph: View {
     var body: some View {
         GeometryReader { geometry in
             let side = min(geometry.size.width, geometry.size.height)
+            let unit = side / 64
             ZStack {
                 AirDropRings()
-                    .stroke(style: StrokeStyle(lineWidth: side * 0.06, lineCap: .round))
+                    .stroke(style: StrokeStyle(lineWidth: 3.5 * unit, lineCap: .round))
                 Circle()
-                    .frame(width: side * 0.22, height: side * 0.22)
+                    .frame(width: 5.4 * unit, height: 5.4 * unit)
+                    .offset(y: -unit)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
@@ -182,12 +185,11 @@ private struct AirDropGlyph: View {
 private struct AirDropRings: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()
-        let center = CGPoint(x: rect.midX, y: rect.midY)
-        let maxRadius = min(rect.width, rect.height) / 2
-        let notch = Double.pi / 5.5
-        for scale in [0.48, 0.72, 0.94] {
-            path.addArc(center: center, radius: maxRadius * scale,
-                        startAngle: .radians(.pi / 2 + notch), endAngle: .radians(.pi / 2 - notch + 2 * .pi),
+        let unit = min(rect.width, rect.height) / 64
+        let center = CGPoint(x: rect.midX, y: rect.midY - unit)
+        for radius in [26.0, 18.0, 10.0] {
+            path.addArc(center: center, radius: radius * unit,
+                        startAngle: .radians(2 * .pi / 3), endAngle: .radians(.pi / 3 + 2 * .pi),
                         clockwise: false)
         }
         return path

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none" role="img" aria-labelledby="title">
+  <title id="title">AirDrop</title>
+  <g stroke="#007AFF" stroke-width="3.5" stroke-linecap="round">
+    <path d="M19 53.517 A26 26 0 1 1 45 53.517"/>
+    <path d="M23 46.588 A18 18 0 1 1 41 46.588"/>
+    <path d="M27 39.660 A10 10 0 1 1 37 39.660"/>
+  </g>
+  <circle cx="32" cy="31" r="2.7" fill="#007AFF"/>
+</svg>
