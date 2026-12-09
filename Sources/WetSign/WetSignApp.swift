@@ -1033,10 +1033,14 @@ private struct SignerView: View {
                 .macSigningButton()
                 .fixedSize(horizontal: true, vertical: false)
             Button { shareViaAirDrop(file) } label: {
-                Label("AirDrop…", systemImage: "airdrop")
+                Image(systemName: "airdrop")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 16)
             }
-            .macSigningButton()
+            .macSigningButton(appearance: .quiet)
             .fixedSize(horizontal: true, vertical: false)
+            .help("Share via AirDrop")
+            .accessibilityLabel("Share via AirDrop")
             .background { AirDropAnchor(presentation: airDrop).allowsHitTesting(false) }
             .popover(isPresented: Binding(get: { shareFailure != nil }, set: { if !$0 { shareFailure = nil } }),
                      arrowEdge: .bottom) {
@@ -1045,11 +1049,14 @@ private struct SignerView: View {
                     .frame(maxWidth: 280, alignment: .leading)
             }
             Button { linkShare.start(ipa: file) } label: {
-                Label("Share Link", systemImage: "link")
+                Image(systemName: "link")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 16)
             }
-            .macSigningButton()
+            .macSigningButton(appearance: .quiet)
             .fixedSize(horizontal: true, vertical: false)
             .help("Create a temporary install link for this IPA")
+            .accessibilityLabel("Share Link")
             .popover(isPresented: linkFailurePresented, arrowEdge: .bottom) {
                 if case .failed(let message) = linkShare.phase {
                     Text(message)
