@@ -1,6 +1,6 @@
 # Wet Sign link server
 
-A Cloudflare Worker that generates install manifests (replacing `api.palera.in`) and hosts
+A Cloudflare Worker that generates install manifests and hosts
 temporary install links for signed IPAs. Storage and link metadata live in R2 (strongly
 consistent), and expired links are cleaned up by an hourly cron. Everything fits the
 Cloudflare free plan:

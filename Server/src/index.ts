@@ -190,7 +190,7 @@ function manifestXML(bundleID: string, name: string, version: string, ipaURL: st
 `;
 }
 
-// Compatible with the api.palera.in/genPlist contract used for local iOS installs.
+// The genPlist contract used for local iOS installs.
 function genPlist(url: URL): Response {
   const bundleID = url.searchParams.get("bundleid") ?? "";
   const name = url.searchParams.get("name") ?? "App";
