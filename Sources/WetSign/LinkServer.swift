@@ -162,8 +162,7 @@ struct LinkServerClient: Sendable {
                 return try await uploadParts(file: file, id: id, size: size, progress: progress)
             }
             let data = try Data(contentsOf: file)
-            let done = try await request("PUT", "api/links/\(id)/file", body: data)
-            progress(1)
+            let done = try await request("PUT", "api/links/\(id)/file", body: data, progress: progress)
             return try Self.linkURL(from: done)
         } catch {
             if !Task.isCancelled { try? await delete(id: id) }
@@ -216,14 +215,17 @@ struct LinkServerClient: Sendable {
         while sent < size {
             try Task.checkCancellation()
             guard let chunk = try handle.read(upToCount: Self.chunkSize), !chunk.isEmpty else { break }
-            let response = try await request("PUT", "api/links/\(id)/parts/\(number)", body: chunk)
+            let base = Double(sent) / Double(size)
+            let partShare = Double(chunk.count) / Double(size)
+            let response = try await request("PUT", "api/links/\(id)/parts/\(number)", body: chunk) { fraction in
+                progress(base + fraction * partShare)
+            }
             guard let etag = response["etag"] as? String else {
                 throw LinkServerError(message: "The link server returned an unexpected response.")
             }
             parts.append(["partNumber": number, "etag": etag])
             sent += chunk.count
             number += 1
-            progress(Double(sent) / Double(size))
         }
         let done = try await request("POST", "api/links/\(id)/complete", json: ["parts": parts])
         return try Self.linkURL(from: done)
@@ -238,20 +240,24 @@ struct LinkServerClient: Sendable {
     }
 
     private func request(_ method: String, _ path: String,
-                         json: [String: Any]? = nil, body: Data? = nil) async throws -> [String: Any] {
+                         json: [String: Any]? = nil, body: Data? = nil,
+                         progress: (@Sendable (Double) -> Void)? = nil) async throws -> [String: Any] {
         var request = URLRequest(url: base.appendingPathComponent(path), timeoutInterval: 300)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let json {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: json)
-        } else if let body {
-            request.httpBody = body
         }
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await URLSession.shared.data(for: request)
+            if let body, let progress {
+                (data, response) = try await Self.send(request, body: body, progress: progress)
+            } else {
+                if let body { request.httpBody = body }
+                (data, response) = try await URLSession.shared.data(for: request)
+            }
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         } catch {
@@ -264,6 +270,38 @@ struct LinkServerClient: Sendable {
             throw LinkServerError(message: Self.message(for: http.statusCode))
         }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
+    private final class UploadBox: @unchecked Sendable {
+        var task: URLSessionUploadTask?
+        var observation: NSKeyValueObservation?
+    }
+
+    /// Uploads with byte-level progress from the task's Progress object.
+    private static func send(_ request: URLRequest, body: Data,
+                             progress: @escaping @Sendable (Double) -> Void) async throws -> (Data, URLResponse) {
+        let box = UploadBox()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let task = URLSession.shared.uploadTask(with: request, from: body) { data, response, error in
+                    box.observation?.invalidate()
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else if let response {
+                        continuation.resume(returning: (data ?? Data(), response))
+                    } else {
+                        continuation.resume(throwing: URLError(.badServerResponse))
+                    }
+                }
+                box.task = task
+                box.observation = task.progress.observe(\.fractionCompleted) { value, _ in
+                    progress(value.fractionCompleted)
+                }
+                task.resume()
+            }
+        } onCancel: {
+            box.task?.cancel()
+        }
     }
 
     private static func message(for status: Int) -> String {

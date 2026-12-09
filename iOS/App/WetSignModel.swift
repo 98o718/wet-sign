@@ -16,6 +16,9 @@ final class WetSignModel: ObservableObject {
     @Published private(set) var sharing = false
     @Published private(set) var shareProgress: Double?
     @Published private(set) var shareLink: URL?
+    @Published private(set) var publishing = false
+    @Published private(set) var publishProgress: Double = 0
+    @Published private(set) var publishError: String?
 
     private var loaded = false
     private var stored: SigningCredentials?
@@ -27,8 +30,10 @@ final class WetSignModel: ObservableObject {
     private var shareOperation: Task<Void, Never>?
     private var shareClient: LinkServerClient?
     private var shareLinkID: String?
+    private var publishOperation: Task<Void, Never>?
+    private var publishLinkID: String?
 
-    var locked: Bool { busy != nil || installing || sharing }
+    var locked: Bool { busy != nil || installing || sharing || publishing }
 
     func load() async {
         guard !loaded else { return }
@@ -55,6 +60,7 @@ final class WetSignModel: ObservableObject {
             result = nil
             installStatus = nil
             stopSharing()
+            cancelPublish()
         } catch { self.error = error.localizedDescription }
     }
 
@@ -115,6 +121,7 @@ final class WetSignModel: ObservableObject {
         installStatus = nil
         result = nil
         stopSharing()
+        cancelPublish()
         let snapshot = credentials
         let identifier = bundleID
         let prefix = UserDefaults.standard.string(forKey: BundleID.prefixPreferenceKey) ?? ""
@@ -251,6 +258,58 @@ final class WetSignModel: ObservableObject {
         shareLink = nil
     }
 
+    func publishToApps() {
+        guard let result, !locked, canShareLink, let base = LinkServerSettings.serverURL,
+              let token = LinkServerSettings.uploadToken else { return }
+        publishing = true
+        publishProgress = 0
+        publishError = nil
+        publishLinkID = nil
+        let client = LinkServerClient(base: base, token: token)
+        let metadata = AppMetadata(bundleID: result.bundleID, name: result.name, version: result.version)
+        publishOperation = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let url = try await client.upload(
+                    file: result.url, metadata: metadata, permanent: true,
+                    linkID: { link in
+                        Task { @MainActor in self.publishLinkID = link }
+                    },
+                    progress: { fraction in
+                        Task { @MainActor in self.publishProgress = max(self.publishProgress, fraction) }
+                    }
+                )
+                if let icon = result.icon {
+                    try? await client.uploadIcon(id: url.lastPathComponent, data: icon)
+                }
+                guard !Task.isCancelled else { return }
+                self.publishing = false
+                self.publishLinkID = nil
+                self.installStatus = "Added to Apps. Open the Apps tab to see it."
+            } catch is CancellationError {
+                // cancelPublish() already reset the state.
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.publishError = (error as? LinkServerError)?.message ?? error.localizedDescription
+                self.publishing = false
+                self.publishLinkID = nil
+            }
+        }
+    }
+
+    func cancelPublish() {
+        publishOperation?.cancel()
+        publishOperation = nil
+        if let id = publishLinkID, let base = LinkServerSettings.serverURL,
+           let token = LinkServerSettings.uploadToken {
+            let client = LinkServerClient(base: base, token: token)
+            Task.detached { try? await client.delete(id: id) }
+        }
+        publishLinkID = nil
+        publishing = false
+        publishProgress = 0
+    }
+
     private func endInstall(_ id: UUID, status: String?) {
         guard attempt == id else { return }
         attempt = nil
@@ -276,8 +335,12 @@ final class AppsModel: ObservableObject {
     @Published private(set) var loadError: String?
     @Published private(set) var uploading = false
     @Published private(set) var uploadProgress: Double = 0
+    @Published private(set) var uploadName: String?
     @Published private(set) var uploadError: String?
     @Published var installStatus: String?
+
+    private var uploadTask: Task<Void, Never>?
+    private var uploadLinkID: String?
 
     var serverURL: URL? { LinkServerSettings.serverURL }
     var isOwner: Bool { serverURL != nil && !(LinkServerSettings.uploadToken ?? "").isEmpty }
@@ -307,22 +370,60 @@ final class AppsModel: ObservableObject {
         guard let base = serverURL, let token = LinkServerSettings.uploadToken, !token.isEmpty else { return }
         uploading = true
         uploadProgress = 0
+        uploadName = nil
         uploadError = nil
-        defer { uploading = false }
+        uploadLinkID = nil
+        defer {
+            uploading = false
+            uploadName = nil
+            uploadLinkID = nil
+        }
         do {
             let ipa = try await Task.detached(priority: .userInitiated) { try MobileSigning.importIPA(source) }.value
             defer { try? FileManager.default.removeItem(at: ipa.url.deletingLastPathComponent()) }
+            uploadName = ipa.name
             let client = LinkServerClient(base: base, token: token)
             let metadata = AppMetadata(bundleID: ipa.bundleID, name: ipa.name, version: ipa.version)
-            let url = try await client.upload(file: ipa.url, metadata: metadata, permanent: true) { [weak self] fraction in
-                Task { @MainActor in self?.uploadProgress = fraction }
-            }
+            let url = try await client.upload(
+                file: ipa.url, metadata: metadata, permanent: true,
+                linkID: { [weak self] link in
+                    Task { @MainActor in self?.uploadLinkID = link }
+                },
+                progress: { [weak self] fraction in
+                    Task { @MainActor in
+                        guard let self else { return }
+                        self.uploadProgress = max(self.uploadProgress, fraction)
+                    }
+                }
+            )
             if let icon = ipa.icon {
                 try? await client.uploadIcon(id: url.lastPathComponent, data: icon)
             }
             await load()
+        } catch is CancellationError {
+            // cancelUpload() already reset the state.
         } catch {
             uploadError = (error as? LinkServerError)?.message ?? error.localizedDescription
+        }
+    }
+
+    func cancelUpload() {
+        uploadTask?.cancel()
+        uploadTask = nil
+        if let id = uploadLinkID, let base = serverURL, let token = LinkServerSettings.uploadToken {
+            let client = LinkServerClient(base: base, token: token)
+            Task.detached { try? await client.delete(id: id) }
+        }
+        uploadLinkID = nil
+        uploading = false
+        uploadProgress = 0
+        uploadName = nil
+    }
+
+    func startUpload(_ source: URL) {
+        guard !uploading else { return }
+        uploadTask = Task { [weak self] in
+            await self?.upload(source)
         }
     }
 

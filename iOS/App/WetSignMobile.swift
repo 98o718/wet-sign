@@ -340,6 +340,9 @@ private struct SignScreen: View {
             if model.sharing || model.shareLink != nil {
                 sharePanel
             }
+            if model.publishing || model.publishError != nil {
+                publishPanel
+            }
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -364,6 +367,12 @@ private struct SignScreen: View {
         if model.canShareLink {
             Button { model.shareViaServer() } label: {
                 Label("Share Link", systemImage: "link")
+                    .frame(maxWidth: isPhone ? .infinity : nil)
+            }
+            .buttonStyle(SigningButtonStyle())
+            .disabled(model.locked)
+            Button { model.publishToApps() } label: {
+                Label("Add to Apps", systemImage: "plus.app")
                     .frame(maxWidth: isPhone ? .infinity : nil)
             }
             .buttonStyle(SigningButtonStyle())
@@ -424,6 +433,39 @@ private struct SignScreen: View {
                     .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
                     .accessibilityLabel("Remove install link")
                 }
+            }
+        }
+    }
+
+    @ViewBuilder private var publishPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if model.publishing {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Adding to Apps…")
+                            .font(.subheadline.weight(.semibold))
+                        Text("\(Int(model.publishProgress * 100))%")
+                            .font(.footnote)
+                            .foregroundStyle(SigningTheme.muted)
+                    }
+                    Spacer(minLength: 0)
+                    Button("Cancel") { model.cancelPublish() }
+                        .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
+                }
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(SigningTheme.line)
+                        Capsule().fill(SigningTheme.ink)
+                            .frame(width: max(8, geometry.size.width * model.publishProgress))
+                    }
+                }
+                .frame(height: 7)
+                .animation(.easeOut(duration: 0.25), value: model.publishProgress)
+                .accessibilityLabel("Upload progress")
+                .accessibilityValue("\(Int(model.publishProgress * 100)) percent")
+            }
+            if let error = model.publishError {
+                Text(error).font(.footnote).foregroundStyle(SigningTheme.error)
             }
         }
     }
@@ -505,7 +547,7 @@ private struct AppsScreen: View {
                     SigningSettings(model: model).tint(SigningTheme.ink)
                 }
                 .sheet(isPresented: $pickingIPA) {
-                    SigningFilePicker { url in Task { await apps.upload(url) } }
+                    SigningFilePicker { url in apps.startUpload(url) }
                 }
                 .alert("Remove this app?", isPresented: Binding(
                     get: { deleting != nil },
@@ -522,7 +564,54 @@ private struct AppsScreen: View {
         .tint(SigningTheme.ink)
     }
 
-    @ViewBuilder private var content: some View {
+    private var content: some View {
+        VStack(spacing: 14) {
+            if apps.uploading {
+                uploadCard
+            }
+            if let error = apps.uploadError {
+                SigningNotice(message: error, isError: true)
+                    .padding(.horizontal, 20)
+            }
+            listOrEmpty
+        }
+    }
+
+    private var uploadCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                SigningGlyph(symbol: "arrow.up.doc", fill: SigningTheme.surface)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(apps.uploadName ?? "Preparing…")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text("Uploading to Apps… \(Int(apps.uploadProgress * 100))%")
+                        .font(.footnote)
+                        .foregroundStyle(SigningTheme.muted)
+                }
+                Spacer(minLength: 0)
+                Button("Cancel") { apps.cancelUpload() }
+                    .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
+            }
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(SigningTheme.line)
+                    Capsule().fill(SigningTheme.ink)
+                        .frame(width: max(8, geometry.size.width * apps.uploadProgress))
+                }
+            }
+            .frame(height: 7)
+            .animation(.easeOut(duration: 0.25), value: apps.uploadProgress)
+            .accessibilityLabel("Upload progress")
+            .accessibilityValue("\(Int(apps.uploadProgress * 100)) percent")
+        }
+        .padding(16)
+        .signingSurface()
+        .padding(.horizontal, 20)
+    }
+
+    @ViewBuilder private var listOrEmpty: some View {
         if apps.serverURL == nil {
             emptyState(icon: "server.rack", title: "No link server configured",
                        detail: "Add a server in Settings or paste a configuration profile.",
@@ -541,17 +630,6 @@ private struct AppsScreen: View {
                        actionTitle: apps.isOwner ? "Add App" : nil) { pickingIPA = true }
         } else {
             List {
-                if apps.uploading {
-                    HStack(spacing: 10) {
-                        ProgressView().controlSize(.small)
-                        Text("Uploading… \(Int(apps.uploadProgress * 100))%")
-                            .font(.subheadline)
-                        Spacer(minLength: 0)
-                    }
-                }
-                if let error = apps.uploadError {
-                    Text(error).font(.footnote).foregroundStyle(SigningTheme.error)
-                }
                 if let status = apps.installStatus {
                     Text(status).font(.footnote).foregroundStyle(SigningTheme.muted)
                 }
@@ -565,53 +643,63 @@ private struct AppsScreen: View {
     }
 
     private func row(_ app: ServerApp) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                if let iconURL = apps.iconURL(app) {
-                    AsyncImage(url: iconURL) { image in
-                        image.resizable().scaledToFit()
-                    } placeholder: {
-                        SigningGlyph(symbol: "app.badge", fill: SigningTheme.surface)
-                    }
-                    .frame(width: 38, height: 38)
-                    .clipShape(RoundedRectangle(cornerRadius: 9))
-                } else {
-                    SigningGlyph(symbol: "app.badge", fill: SigningTheme.surface)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(app.name).font(.subheadline.weight(.semibold))
-                    Text("\(app.version) · \(app.bundleID)")
-                        .font(.footnote)
-                        .foregroundStyle(SigningTheme.muted)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text(ByteCountFormatter.string(fromByteCount: Int64(app.size), countStyle: .file))
-                        .font(.caption)
-                        .foregroundStyle(SigningTheme.muted)
-                }
-                Spacer(minLength: 0)
-                if apps.isOwner {
-                    Button(role: .destructive) { deleting = app } label: {
-                        Image(systemName: "trash")
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Remove \(app.name)")
+        HStack(spacing: 12) {
+            appIcon(app)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(app.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text("\(app.version) · \(app.bundleID)")
+                    .font(.footnote)
+                    .foregroundStyle(SigningTheme.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(ByteCountFormatter.string(fromByteCount: Int64(app.size), countStyle: .file))
+                    .font(.caption)
+                    .foregroundStyle(SigningTheme.muted)
+            }
+            Spacer(minLength: 8)
+            Button { apps.install(app) } label: {
+                Text("Install")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SigningTheme.ink)
+                    .padding(.horizontal, 18)
+                    .frame(height: 30)
+                    .background(SigningTheme.tint, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Install \(app.name)")
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button { apps.install(app) } label: {
+                Label("Install", systemImage: "arrow.down.to.line")
+            }
+            if let url = apps.pageURL(app) {
+                ShareLink(item: url) {
+                    Label("Share Link", systemImage: "square.and.arrow.up")
                 }
             }
-            HStack(spacing: 10) {
-                Button { apps.install(app) } label: {
-                    Label("Install", systemImage: "arrow.down.to.line")
-                }
-                .buttonStyle(SigningButtonStyle())
-                if let url = apps.pageURL(app) {
-                    ShareLink(item: url) {
-                        Label("Share", systemImage: "square.and.arrow.up")
-                    }
-                    .buttonStyle(SigningButtonStyle(appearance: .quiet))
+            if apps.isOwner {
+                Button(role: .destructive) { deleting = app } label: {
+                    Label("Remove", systemImage: "trash")
                 }
             }
         }
-        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder private func appIcon(_ app: ServerApp) -> some View {
+        if let iconURL = apps.iconURL(app) {
+            AsyncImage(url: iconURL) { image in
+                image.resizable().scaledToFit()
+            } placeholder: {
+                RoundedRectangle(cornerRadius: 12).fill(SigningTheme.tint)
+            }
+            .frame(width: 52, height: 52)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+        } else {
+            SigningGlyph(symbol: "app.badge", size: 52, fill: SigningTheme.surface)
+        }
     }
 
     private func emptyState(icon: String, title: String, detail: String,
