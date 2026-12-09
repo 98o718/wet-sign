@@ -35,6 +35,8 @@ export default {
 
       if (path === "/api/apps" && request.method === "GET") return await listApps(env);
 
+      if (path === "/api/records" && request.method === "GET") return await listRecords(request, env);
+
       const part = path.match(new RegExp(`^/api/links/(${ID_PATTERN})/parts/(\\d+)$`));
       if (part && request.method === "PUT") return await uploadPart(request, env, part[1], Number(part[2]));
 
@@ -328,6 +330,26 @@ async function listApps(env: Env): Promise<Response> {
   return json({ apps });
 }
 
+async function listRecords(request: Request, env: Env): Promise<Response> {
+  if (!authorized(request, env)) return json({ error: "Unauthorized" }, 401);
+  const records: unknown[] = [];
+  for (const prefix of ["meta/link:", "meta/app:"]) {
+    let cursor: string | undefined;
+    do {
+      const list = await env.IPA.list({ prefix, cursor });
+      for (const entry of list.objects) {
+        const object = await env.IPA.get(entry.key);
+        if (!object) continue;
+        const link = JSON.parse(await object.text()) as LinkRecord;
+        const iconObject = link.icon ? await env.IPA.head("icon/" + entry.key.slice(prefix.length)) : null;
+        records.push({ ...link, key: entry.key, iconObjectPresent: iconObject !== null });
+      }
+      cursor = list.truncated ? list.cursor : undefined;
+    } while (cursor);
+  }
+  return json({ records });
+}
+
 async function liveRecord(env: Env, id: string): Promise<LinkRecord | null> {
   const found = await find(env, id);
   if (!found || found.link.status !== "live" || found.link.expires < Date.now()) return null;
@@ -352,6 +374,8 @@ async function installPage(env: Env, url: URL, id: string): Promise<Response> {
   const handoff = `itms-services://?action=download-manifest&url=${encoded}`;
   const name = esc(link.name);
   const version = esc(link.version);
+  const iconObject = link.icon ? await env.IPA.head("icon/" + id) : null;
+  const iconHTML = iconObject ? `<img class="icon" src="/icon/${id}" alt="" onerror="this.style.display='none'">` : "";
   const html = `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
@@ -367,7 +391,7 @@ h1{font-size:24px;margin:0 0 6px}
 .scan{color:#526078;font-size:13px;margin:10px 0 0}
 .note{color:#526078;font-size:13px;margin-top:24px;line-height:1.5}
 </style>
-<main>${link.icon ? `<img class="icon" src="/icon/${id}" alt="">` : ""}<h1>${name}</h1><p class="version">Version ${version}</p>
+<main>${iconHTML}<h1>${name}</h1><p class="version">Version ${version}</p>
 <a class="install" href="${esc(handoff)}">Install</a>
 <br><img class="qr" src="/q/${id}" width="164" height="164" alt="QR code linking to this install page">
 <p class="scan">Scan to open this page on your iPhone</p>

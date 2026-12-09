@@ -222,6 +222,9 @@ final class WetSignModel: ObservableObject {
                         Task { @MainActor in self.shareProgress = fraction }
                     }
                 )
+                if let icon = result.icon {
+                    try? await client.uploadIcon(id: url.lastPathComponent, data: icon)
+                }
                 guard !Task.isCancelled else { return }
                 self.shareLink = url
                 self.sharing = false
