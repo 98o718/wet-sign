@@ -1,5 +1,4 @@
 import Foundation
-import UIKit
 
 struct MobileFailure: LocalizedError {
     var message: String
@@ -35,7 +34,7 @@ struct MobileIPA: Sendable {
         if iconLength > 0 {
             let raw = Data(bytes: iconBytes, count: Int(iconLength))
             // Xcode stores icons in Apple's CgBI PNG variant, which browsers cannot decode.
-            self.icon = UIImage(data: raw)?.pngData() ?? raw
+            self.icon = IconNormalize.standardPNG(raw) ?? raw
         } else {
             self.icon = nil
         }
