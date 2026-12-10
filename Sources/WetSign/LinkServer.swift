@@ -229,6 +229,36 @@ struct LinkServerClient: Sendable {
         readQuery(base.appendingPathComponent("icon").appendingPathComponent(id))
     }
 
+    func fileURL(for id: String) -> URL {
+        readQuery(base.appendingPathComponent("f").appendingPathComponent(id))
+    }
+
+    /// Downloads a permanently stored app's IPA to a local file, e.g. to
+    /// re-sign it on this device. Authorized through the read token query
+    /// item, like the manifest and icon URLs.
+    func downloadFile(for id: String, to destination: URL) async throws {
+        let request = URLRequest(url: fileURL(for: id), timeoutInterval: 300)
+        let temporary: URL
+        let response: URLResponse
+        do {
+            (temporary, response) = try await URLSession.shared.download(for: request)
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            throw LinkServerError(message: "Could not reach the link server. \(error.localizedDescription)")
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw LinkServerError(message: "The link server did not respond.")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw LinkServerError(message: Self.message(for: http.statusCode))
+        }
+        if FileManager.default.fileExists(atPath: destination.path) {
+            try FileManager.default.removeItem(at: destination)
+        }
+        try FileManager.default.moveItem(at: temporary, to: destination)
+    }
+
     private func uploadParts(file: URL, id: String, size: Int,
                              progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         let handle = try FileHandle(forReadingFrom: file)

@@ -400,6 +400,8 @@ final class AppsModel: ObservableObject {
     @Published private(set) var uploadProgress: Double = 0
     @Published private(set) var uploadName: String?
     @Published private(set) var uploadError: String?
+    @Published private(set) var downloadingName: String?
+    @Published private(set) var resignError: String?
     @Published private(set) var removeError: String?
     @Published var installStatus: String?
 
@@ -494,6 +496,27 @@ final class AppsModel: ObservableObject {
         guard !uploading else { return }
         uploadTask = Task { [weak self] in
             await self?.upload(source)
+        }
+    }
+
+    /// Downloads a stored app's IPA to a temporary local file so the
+    /// Sign screen can import and re-sign it. The caller owns the file
+    /// and removes its folder once the import copy is made.
+    func downloadForResign(_ app: ServerApp) async -> URL? {
+        guard let client, downloadingName == nil else { return nil }
+        downloadingName = app.name
+        resignError = nil
+        defer { downloadingName = nil }
+        do {
+            let folder = try MobileSigning.temporaryFolder()
+            let local = folder.appendingPathComponent("\(app.id).ipa")
+            try await client.downloadFile(for: app.id, to: local)
+            return local
+        } catch is CancellationError {
+            return nil
+        } catch {
+            resignError = error.localizedDescription
+            return nil
         }
     }
 

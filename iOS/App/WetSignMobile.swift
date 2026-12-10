@@ -25,7 +25,7 @@ private struct RootTabs: View {
             LibraryScreen(model: model, selection: $selection)
                 .tabItem { Label("Library", systemImage: "archivebox") }
                 .tag(RootTab.library)
-            AppsScreen(model: model)
+            AppsScreen(model: model, selection: $selection)
                 .tabItem { Label("Apps", systemImage: "square.grid.2x2") }
                 .tag(RootTab.apps)
         }
@@ -990,10 +990,12 @@ private struct LibraryScreen: View {
 
 private struct AppsScreen: View {
     @ObservedObject var model: WetSignModel
+    @Binding var selection: RootTab
     @StateObject private var apps = AppsModel()
     @State private var showSettings = false
     @State private var pickingIPA = false
     @State private var deleting: ServerApp?
+    @State private var resignTask: Task<Void, Never>?
 
     var body: some View {
         NavigationStack {
@@ -1053,6 +1055,13 @@ private struct AppsScreen: View {
             if apps.uploading {
                 uploadCard
             }
+            if let downloadingName = apps.downloadingName {
+                downloadCard(downloadingName)
+            }
+            if let error = apps.resignError {
+                SigningNotice(message: error, isError: true)
+                    .padding(.horizontal, 20)
+            }
             if let error = apps.uploadError {
                 SigningNotice(message: error, isError: true)
                     .padding(.horizontal, 20)
@@ -1097,6 +1106,45 @@ private struct AppsScreen: View {
         .padding(16)
         .signingSurface()
         .padding(.horizontal, 20)
+    }
+
+    private func downloadCard(_ name: String) -> some View {
+        HStack(spacing: 10) {
+            SigningGlyph(symbol: "arrow.down.doc", fill: SigningTheme.surface)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text("Downloading to re-sign…")
+                    .font(.footnote)
+                    .foregroundStyle(SigningTheme.muted)
+            }
+            Spacer(minLength: 0)
+            ProgressView().controlSize(.small)
+            Button("Cancel") { resignTask?.cancel() }
+                .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
+        }
+        .padding(16)
+        .signingSurface()
+        .padding(.horizontal, 20)
+    }
+
+    /// Downloads the stored app, loads it as the Sign screen's source
+    /// and, when signing credentials are ready, signs it again right
+    /// away — the same flow as Resign in the Library.
+    private func resign(_ app: ServerApp) {
+        guard resignTask == nil else { return }
+        resignTask = Task {
+            defer { resignTask = nil }
+            guard let url = await apps.downloadForResign(app) else { return }
+            defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+            await model.importIPA(url)
+            selection = .sign
+            if model.credentials.isComplete, model.ipa != nil {
+                await model.sign()
+            }
+        }
     }
 
     @ViewBuilder private var listOrEmpty: some View {
@@ -1155,6 +1203,10 @@ private struct AppsScreen: View {
             Button { apps.install(app) } label: {
                 Label("Install", systemImage: "arrow.down.to.line")
             }
+            Button { resign(app) } label: {
+                Label("Resign", systemImage: "signature")
+            }
+            .disabled(apps.downloadingName != nil || model.locked)
             if let url = apps.pageURL(app) {
                 ShareLink(item: url) {
                     Label("Share Link", systemImage: "square.and.arrow.up")

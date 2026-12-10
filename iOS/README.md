@@ -12,7 +12,7 @@ The manifest service is your own [Wet Sign link server](../Server/README.md) (Cl
 
 ## Apps tab
 
-The **Apps** tab lists permanently stored apps from the configured link server with their marketing version, size, bundle ID, and app icon, App Store style: one **Install** button per row; long-press a row for **Share Link**, **Copy Bundle ID**, and **Remove** (owner only). Anyone with the read token can browse and install; only the owner (with the upload token) can add or remove apps. Tap **+** to upload a signed IPA — a progress card shows byte-level upload progress and can be cancelled. Apps stay available until the owner removes them, and the library keeps the newest version per bundle ID: newer uploads replace older entries, older uploads are rejected. You can also publish straight from the Sign screen with **Add to Apps** after signing.
+The **Apps** tab lists permanently stored apps from the configured link server with their marketing version, size, bundle ID, and app icon, App Store style: one **Install** button per row; long-press a row for **Resign** (downloads the app and signs it again on the Sign screen), **Share Link**, **Copy Bundle ID**, and **Remove** (owner only). Anyone with the read token can browse and install; only the owner (with the upload token) can add or remove apps. Tap **+** to upload a signed IPA — a progress card shows byte-level upload progress and can be cancelled. Apps stay available until the owner removes them, and the library keeps the newest version per bundle ID: newer uploads replace older entries, older uploads are rejected. You can also publish straight from the Sign screen with **Add to Apps** after signing.
 
 ## Configuration profiles
 
