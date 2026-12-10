@@ -2,6 +2,13 @@ import Foundation
 import SwiftUI
 import UIKit
 
+/// Transient glass snackbar shown at the bottom of a screen.
+struct ViewToast: Identifiable {
+    let id = UUID()
+    let message: String
+    let error: Bool
+}
+
 @MainActor
 final class WetSignModel: ObservableObject {
     @Published var credentials = SigningCredentials()
@@ -18,7 +25,7 @@ final class WetSignModel: ObservableObject {
     @Published private(set) var shareLink: URL?
     @Published private(set) var publishing = false
     @Published private(set) var publishProgress: Double = 0
-    @Published private(set) var publishError: String?
+    @Published private(set) var toast: ViewToast?
 
     private var loaded = false
     private var stored: SigningCredentials?
@@ -34,6 +41,14 @@ final class WetSignModel: ObservableObject {
     private var publishLinkID: String?
 
     var locked: Bool { busy != nil || installing || sharing || publishing }
+
+    func showToast(_ message: String, error: Bool = false) {
+        toast = ViewToast(message: message, error: error)
+    }
+
+    func dismissToast() {
+        toast = nil
+    }
 
     func load() async {
         guard !loaded else { return }
@@ -258,7 +273,7 @@ final class WetSignModel: ObservableObject {
                 // stopSharing() already reset the state.
             } catch {
                 guard !Task.isCancelled else { return }
-                self.error = (error as? LinkServerError)?.message ?? error.localizedDescription
+                self.showToast((error as? LinkServerError)?.message ?? error.localizedDescription, error: true)
                 self.sharing = false
                 self.shareProgress = nil
             }
@@ -291,7 +306,6 @@ final class WetSignModel: ObservableObject {
               let token = LinkServerSettings.uploadToken else { return }
         publishing = true
         publishProgress = 0
-        publishError = nil
         publishLinkID = nil
         let client = LinkServerClient(base: base, token: token)
         let metadata = AppMetadata(bundleID: result.bundleID, name: result.name, version: result.version)
@@ -318,12 +332,12 @@ final class WetSignModel: ObservableObject {
                 guard !Task.isCancelled else { return }
                 self.publishing = false
                 self.publishLinkID = nil
-                self.installStatus = "Added to Apps. Open the Apps tab to see it."
+                self.showToast("Added to Apps. Open the Apps tab to see it.")
             } catch is CancellationError {
                 // cancelPublish() already reset the state.
             } catch {
                 guard !Task.isCancelled else { return }
-                self.publishError = (error as? LinkServerError)?.message ?? error.localizedDescription
+                self.showToast((error as? LinkServerError)?.message ?? error.localizedDescription, error: true)
                 self.publishing = false
                 self.publishLinkID = nil
             }
@@ -515,12 +529,6 @@ final class AppsModel: ObservableObject {
 /// Library tab for manual cleanup.
 @MainActor
 final class LibraryModel: ObservableObject {
-    struct Toast: Identifiable {
-        let id = UUID()
-        let message: String
-        let error: Bool
-    }
-
     /// A temporary install link created from a Library item, with controls
     /// shown in its row until stopped.
     struct LiveLink {
@@ -530,7 +538,7 @@ final class LibraryModel: ObservableObject {
 
     @Published private(set) var items: [StoredSignedIPA] = []
     @Published private(set) var loading = false
-    @Published private(set) var toast: Toast?
+    @Published private(set) var toast: ViewToast?
     @Published private(set) var publishing: StoredSignedIPA?
     @Published private(set) var publishProgress: Double = 0
     @Published private(set) var sharing: StoredSignedIPA?
@@ -550,7 +558,7 @@ final class LibraryModel: ObservableObject {
     var canShareLink: Bool { canPublish }
 
     func showToast(_ message: String, error: Bool = false) {
-        toast = Toast(message: message, error: error)
+        toast = ViewToast(message: message, error: error)
     }
 
     func dismissToast() {
@@ -570,6 +578,19 @@ final class LibraryModel: ObservableObject {
             items.removeAll { $0.url == item.url }
         } catch {
             showToast("Could not delete \(item.name). \(error.localizedDescription)", error: true)
+        }
+    }
+
+    func removeAll() async {
+        guard publishing == nil, sharing == nil else { return }
+        retireLiveLink(notify: false)
+        let urls = items.map(\.url)
+        do {
+            for url in urls { try MobileSigning.deleteStoredSignedIPA(at: url) }
+            items = []
+        } catch {
+            items = await Task.detached(priority: .userInitiated) { MobileSigning.storedSignedIPAs() }.value
+            showToast("Could not delete all signed IPAs. \(error.localizedDescription)", error: true)
         }
     }
 

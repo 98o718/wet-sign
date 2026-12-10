@@ -38,6 +38,49 @@ private enum SignSheet: Identifiable {
     var id: Self { self }
 }
 
+/// Glass snackbar matching the desktop plaque: tinted glass bar, icon
+/// tile on the left, dismiss tile on the right.
+private struct GlassToastView: View {
+    let toast: ViewToast
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            SigningGlyph(
+                symbol: toast.error ? "exclamationmark" : "checkmark",
+                size: 32,
+                foreground: toast.error ? SigningTheme.error : SigningTheme.success,
+                fill: toast.error ? SigningTheme.errorFill : Color.white)
+            Text(toast.message)
+                .font(.footnote.weight(.medium))
+                .lineLimit(2)
+            Spacer(minLength: 8)
+            Button(action: dismiss) {
+                SigningGlyph(symbol: "xmark", size: 28, foreground: SigningTheme.ink, fill: SigningTheme.surface)
+            }
+            .accessibilityLabel("Dismiss")
+        }
+        .foregroundStyle(SigningTheme.text)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .mobileButtonGlass(
+            tint: toast.error ? SigningTheme.error.opacity(0.14) : SigningTheme.success.opacity(0.14),
+            enabled: true,
+            pressed: false,
+            in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(SigningTheme.line.opacity(0.5))
+                .allowsHitTesting(false)
+        }
+        .shadow(color: .black.opacity(0.10), radius: 12, x: 0, y: 4)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 10)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+}
+
 private struct SignScreen: View {
     @AppStorage(BundleID.prefixPreferenceKey) private var prefix = ""
     @ObservedObject var model: WetSignModel
@@ -85,6 +128,18 @@ private struct SignScreen: View {
         .background(SigningTheme.canvas.ignoresSafeArea())
         .tint(SigningTheme.ink)
         .task { await model.load() }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let toast = model.toast {
+                GlassToastView(toast: toast) { model.dismissToast() }
+            }
+        }
+        .animation(.easeOut(duration: 0.25), value: model.toast?.id)
+        .task(id: model.toast?.id) {
+            guard let toast = model.toast else { return }
+            try? await Task.sleep(for: .seconds(toast.error ? 6 : 3.5))
+            guard !Task.isCancelled, model.toast?.id == toast.id else { return }
+            model.dismissToast()
+        }
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .ipa:
@@ -324,6 +379,13 @@ private struct SignScreen: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// Share-link or Add-to-Apps upload in progress, if any.
+    private var uploadFraction: Double? {
+        if model.sharing { return model.shareProgress ?? 0 }
+        if model.publishing { return model.publishProgress }
+        return nil
+    }
+
     @ViewBuilder private func resultPanel(_ ipa: MobileIPA, wide: Bool) -> some View {
         let layout = wide ? AnyLayout(HStackLayout(spacing: 24))
             : AnyLayout(VStackLayout(alignment: .leading, spacing: 20))
@@ -335,7 +397,7 @@ private struct SignScreen: View {
                     VStack(alignment: .leading, spacing: 5) {
                         sectionTitle("Signed IPA")
                             .foregroundStyle(SigningTheme.success)
-                        Text(ipa.url.lastPathComponent)
+                        Text(uploadFraction.map { "Uploading… \(Int($0 * 100))%" } ?? ipa.url.lastPathComponent)
                             .font(.footnote)
                             .foregroundStyle(SigningTheme.muted)
                             .lineLimit(2)
@@ -349,11 +411,16 @@ private struct SignScreen: View {
                     VStack(alignment: .leading, spacing: 12) { resultActions(ipa) }
                 }
             }
-            if model.sharing || model.shareLink != nil {
-                sharePanel
+            if let fraction = uploadFraction {
+                ProgressView(value: fraction)
+                    .progressViewStyle(.linear)
+                    .tint(SigningTheme.ink)
+                    .animation(.easeOut(duration: 0.25), value: fraction)
+                    .accessibilityLabel("Upload progress")
+                    .accessibilityValue("\(Int(fraction * 100)) percent")
             }
-            if model.publishing || model.publishError != nil {
-                publishPanel
+            if let url = model.shareLink {
+                liveLinkPanel(url)
             }
         }
         .padding(20)
@@ -377,18 +444,34 @@ private struct SignScreen: View {
         }
         .buttonStyle(SigningButtonStyle())
         if model.canShareLink {
-            Button { model.shareViaServer() } label: {
-                Label("Share Link", systemImage: "link")
-                    .frame(maxWidth: isPhone ? .infinity : nil)
+            if model.sharing {
+                Button(role: .destructive) { model.stopSharing() } label: {
+                    Label("Cancel", systemImage: "xmark")
+                        .frame(maxWidth: isPhone ? .infinity : nil)
+                }
+                .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
+            } else {
+                Button { model.shareViaServer() } label: {
+                    Label("Share Link", systemImage: "link")
+                        .frame(maxWidth: isPhone ? .infinity : nil)
+                }
+                .buttonStyle(SigningButtonStyle())
+                .disabled(model.locked)
             }
-            .buttonStyle(SigningButtonStyle())
-            .disabled(model.locked)
-            Button { model.publishToApps() } label: {
-                Label("Add to Apps", systemImage: "plus.app")
-                    .frame(maxWidth: isPhone ? .infinity : nil)
+            if model.publishing {
+                Button(role: .destructive) { model.cancelPublish() } label: {
+                    Label("Cancel", systemImage: "xmark")
+                        .frame(maxWidth: isPhone ? .infinity : nil)
+                }
+                .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
+            } else {
+                Button { model.publishToApps() } label: {
+                    Label("Add to Apps", systemImage: "plus.app")
+                        .frame(maxWidth: isPhone ? .infinity : nil)
+                }
+                .buttonStyle(SigningButtonStyle())
+                .disabled(model.locked)
             }
-            .buttonStyle(SigningButtonStyle())
-            .disabled(model.locked)
         }
         if spaced && !isPhone { Spacer(minLength: 0) }
         Button(role: installing ? .destructive : nil) {
@@ -415,90 +498,79 @@ private struct SignScreen: View {
         .disabled(!installing && (model.locked || !model.credentials.isComplete))
     }
 
-    @ViewBuilder private var sharePanel: some View {
-        if model.sharing {
-            HStack(spacing: 10) {
-                progressLabel("Uploading… \(Int((model.shareProgress ?? 0) * 100))%")
-                Spacer(minLength: 0)
-                Button("Cancel") { model.stopSharing() }
-                    .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
-            }
-        } else if let url = model.shareLink {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Label("Install link", systemImage: "link")
+    /// Live install link for the current result, with the same glass
+    /// Copy / Send / Stop controls as the Library panel.
+    private func liveLinkPanel(_ url: URL) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                SigningGlyph(symbol: "link", size: 32, foreground: SigningTheme.success, fill: SigningTheme.surface)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Install link")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(SigningTheme.success)
-                    Spacer(minLength: 0)
-                    Button { model.removeShareLink() } label: {
-                        Image(systemName: "xmark")
-                            .font(.footnote.weight(.semibold))
-                            .frame(width: 26, height: 26)
-                    }
-                    .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
-                    .accessibilityLabel("Remove install link")
+                    Text(url.absoluteString)
+                        .font(.system(.footnote, design: .monospaced))
+                        .foregroundStyle(SigningTheme.muted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
                 }
-                Text(url.absoluteString)
-                    .font(.system(.footnote, design: .monospaced))
-                    .foregroundStyle(SigningTheme.muted)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .textSelection(.enabled)
+                Spacer(minLength: 8)
+            }
+            ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
-                    ShareLink(item: url) {
-                        Label("Send Link", systemImage: "square.and.arrow.up")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(SigningButtonStyle())
-                    Button {
-                        UIPasteboard.general.string = url.absoluteString
-                        copiedLink = true
-                        Task {
-                            try? await Task.sleep(for: .seconds(1.6))
-                            copiedLink = false
-                        }
-                    } label: {
-                        Label(copiedLink ? "Copied" : "Copy", systemImage: copiedLink ? "checkmark" : "doc.on.doc")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(SigningButtonStyle())
+                    signCopyButton(url)
+                    signSendButton(url)
+                    Spacer(minLength: 0)
+                    signStopButton()
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    signCopyButton(url)
+                    signSendButton(url)
+                    signStopButton()
                 }
             }
-            .padding(14)
-            .signingSurface()
         }
+        .padding(12)
+        .signingSurface(fill: SigningTheme.successFill)
     }
 
-    @ViewBuilder private var publishPanel: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if model.publishing {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Adding to Apps…")
-                            .font(.subheadline.weight(.semibold))
-                        Text("\(Int(model.publishProgress * 100))%")
-                            .font(.footnote)
-                            .foregroundStyle(SigningTheme.muted)
-                    }
-                    Spacer(minLength: 0)
-                    Button("Cancel") { model.cancelPublish() }
-                        .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
-                }
-                GeometryReader { geometry in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(SigningTheme.line)
-                        Capsule().fill(SigningTheme.ink)
-                            .frame(width: max(8, geometry.size.width * model.publishProgress))
-                    }
-                }
-                .frame(height: 7)
-                .animation(.easeOut(duration: 0.25), value: model.publishProgress)
-                .accessibilityLabel("Upload progress")
-                .accessibilityValue("\(Int(model.publishProgress * 100)) percent")
+    private func signCopyButton(_ url: URL) -> some View {
+        Button { copyLink(url) } label: {
+            HStack(spacing: 7) {
+                Image(systemName: copiedLink ? "checkmark" : "doc.on.doc")
+                Text(copiedLink ? "Copied" : "Copy").lineLimit(1)
             }
-            if let error = model.publishError {
-                Text(error).font(.footnote).foregroundStyle(SigningTheme.error)
+        }
+        .buttonStyle(SigningButtonStyle())
+    }
+
+    private func signSendButton(_ url: URL) -> some View {
+        ShareLink(item: url) {
+            HStack(spacing: 7) {
+                Image(systemName: "square.and.arrow.up")
+                Text("Send").lineLimit(1)
             }
+        }
+        .buttonStyle(SigningButtonStyle())
+    }
+
+    private func signStopButton() -> some View {
+        Button(role: .destructive) { model.removeShareLink() } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "stop.fill")
+                Text("Stop").lineLimit(1)
+            }
+        }
+        .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
+    }
+
+    private func copyLink(_ url: URL) {
+        UIPasteboard.general.string = url.absoluteString
+        copiedLink = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.6))
+            copiedLink = false
         }
     }
 
@@ -540,8 +612,13 @@ private struct LibraryScreen: View {
     @ObservedObject var model: WetSignModel
     @Binding var selection: RootTab
     @StateObject private var library = LibraryModel()
-    @State private var deleting: StoredSignedIPA?
+    @State private var confirmation: Confirmation?
     @State private var copiedLink = false
+
+    private enum Confirmation {
+        case delete(StoredSignedIPA)
+        case clearAll
+    }
 
     var body: some View {
         NavigationStack {
@@ -559,16 +636,32 @@ private struct LibraryScreen: View {
                 }
                 .onAppear { Task { await library.load() } }
                 .refreshable { await library.load() }
-                .alert("Delete this signed IPA?", isPresented: Binding(
-                    get: { deleting != nil },
-                    set: { if !$0 { deleting = nil } }
+                .alert("Delete signed IPAs?", isPresented: Binding(
+                    get: { confirmation != nil },
+                    set: { if !$0 { confirmation = nil } }
                 )) {
-                    Button("Delete", role: .destructive) {
-                        if let deleting, !model.locked { library.remove(deleting) }
+                    switch confirmation {
+                    case .delete(let item):
+                        Button("Delete", role: .destructive) {
+                            if !model.locked { library.remove(item) }
+                        }
+                    case .clearAll:
+                        Button("Delete All", role: .destructive) {
+                            if !model.locked { Task { await library.removeAll() } }
+                        }
+                    case nil:
+                        EmptyView()
                     }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text(deleting.map { "\($0.url.lastPathComponent) will be removed from this device. You can sign the app again anytime." } ?? "")
+                    switch confirmation {
+                    case .delete(let item):
+                        Text("\(item.url.lastPathComponent) will be removed from this device. You can sign the app again anytime.")
+                    case .clearAll:
+                        Text("All \(library.items.count) signed IPAs (\(ByteCountFormatter.string(fromByteCount: library.totalSize, countStyle: .file))) will be removed from this device. You can sign them again anytime.")
+                    case nil:
+                        Text("")
+                    }
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     toastView
@@ -590,39 +683,7 @@ private struct LibraryScreen: View {
 
     @ViewBuilder private var toastView: some View {
         if let toast = library.toast {
-            HStack(spacing: 10) {
-                SigningGlyph(
-                    symbol: toast.error ? "exclamationmark" : "checkmark",
-                    size: 32,
-                    foreground: toast.error ? SigningTheme.error : SigningTheme.success,
-                    fill: toast.error ? SigningTheme.errorFill : Color.white)
-                Text(toast.message)
-                    .font(.footnote.weight(.medium))
-                    .lineLimit(2)
-                Spacer(minLength: 8)
-                Button { library.dismissToast() } label: {
-                    SigningGlyph(symbol: "xmark", size: 28, foreground: SigningTheme.ink, fill: SigningTheme.surface)
-                }
-                .accessibilityLabel("Dismiss")
-            }
-            .foregroundStyle(SigningTheme.text)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .mobileButtonGlass(
-                tint: toast.error ? SigningTheme.error.opacity(0.14) : SigningTheme.success.opacity(0.14),
-                enabled: true,
-                pressed: false,
-                in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(SigningTheme.line.opacity(0.5))
-                    .allowsHitTesting(false)
-            }
-            .shadow(color: .black.opacity(0.10), radius: 12, x: 0, y: 4)
-            .padding(.horizontal, 20)
-            .padding(.bottom, 10)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            GlassToastView(toast: toast) { library.dismissToast() }
         }
     }
 
@@ -644,6 +705,17 @@ private struct LibraryScreen: View {
                 }
                 Section {} footer: {
                     Text(summaryText)
+                }
+                Section {
+                    Button(role: .destructive) { confirmation = .clearAll } label: {
+                        HStack {
+                            Spacer()
+                            Label("Clear All", systemImage: "trash")
+                                .foregroundStyle(SigningTheme.error)
+                            Spacer()
+                        }
+                    }
+                    .disabled(model.locked || library.publishing != nil || library.sharing != nil)
                 }
             }
             .listStyle(.insetGrouped)
@@ -757,7 +829,7 @@ private struct LibraryScreen: View {
                     Label("Copy Bundle ID", systemImage: "doc.on.doc")
                 }
             }
-            Button(role: .destructive) { deleting = item } label: {
+            Button(role: .destructive) { confirmation = .delete(item) } label: {
                 Label("Delete", systemImage: "trash")
             }
         }
