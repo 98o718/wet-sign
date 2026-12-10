@@ -40,8 +40,8 @@ final class WetSignModel: ObservableObject {
         loaded = true
         busy = "Loading…"
         defer { busy = nil }
-        // Sweep tmp copies from earlier launches and prune Signed/ down to
-        // the newest signed file; busy blocks imports until this finishes.
+        // Sweep tmp copies from earlier launches and flatten legacy
+        // Signed/ folders; busy blocks imports until this finishes.
         await Task.detached { MobileSigning.cleanupFromPreviousLaunch() }.value
         do {
             stored = try await Task.detached { try CredentialKeychain.load() }.value
@@ -135,6 +135,26 @@ final class WetSignModel: ObservableObject {
             }.value
             await remember(snapshot)
         } catch { self.error = error.localizedDescription }
+    }
+
+    /// Makes a stored signed IPA from the Library the current result, so
+    /// the Sign screen can install or share it without re-signing.
+    func adoptSignedFile(_ url: URL) async -> Bool {
+        guard !locked else { return false }
+        do {
+            let adopted = try await Task.detached(priority: .userInitiated) { try MobileIPA(url: url) }.value
+            guard !locked else { return false }
+            ipa = nil
+            bundleID = adopted.bundleID
+            result = adopted
+            installStatus = nil
+            stopSharing()
+            cancelPublish()
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
     }
 
     func install() {
@@ -488,5 +508,33 @@ final class AppsModel: ObservableObject {
     func iconURL(_ app: ServerApp) -> URL? {
         guard app.hasIcon else { return nil }
         return client?.iconURL(for: app.id)
+    }
+}
+
+/// Signed IPAs stored on this device (Documents/Signed), listed in the
+/// Library tab for manual cleanup.
+@MainActor
+final class LibraryModel: ObservableObject {
+    @Published private(set) var items: [StoredSignedIPA] = []
+    @Published private(set) var loading = false
+    @Published private(set) var removeError: String?
+
+    var totalSize: Int64 { items.reduce(0) { $0 + $1.size } }
+
+    func load() async {
+        loading = true
+        removeError = nil
+        defer { loading = false }
+        items = await Task.detached(priority: .userInitiated) { MobileSigning.storedSignedIPAs() }.value
+    }
+
+    func remove(_ item: StoredSignedIPA) {
+        removeError = nil
+        do {
+            try MobileSigning.deleteStoredSignedIPA(at: item.url)
+            items.removeAll { $0.url == item.url }
+        } catch {
+            removeError = "Could not delete \(item.name). \(error.localizedDescription)"
+        }
     }
 }

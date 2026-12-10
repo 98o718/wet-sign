@@ -41,6 +41,19 @@ struct MobileIPA: Sendable {
     }
 }
 
+/// A signed IPA stored in Documents/Signed, as listed in the Library tab.
+struct StoredSignedIPA: Identifiable {
+    let url: URL
+    let name: String
+    let version: String?
+    let bundleID: String?
+    let icon: Data?
+    let size: Int64
+    let modified: Date?
+
+    var id: URL { url }
+}
+
 enum MobileSigning {
     static func temporaryFolder() throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("WetSign-\(UUID())", isDirectory: true)
@@ -62,61 +75,74 @@ enum MobileSigning {
                 try? files.removeItem(at: entry)
             }
         }
-        pruneSignedFiles()
+        migrateLegacySignedFiles()
     }
 
-    /// Signed IPAs in Documents/Signed are handoff files for the result
-    /// panel, not an archive: only the newest one is kept (so it stays
-    /// reachable from the Files app) and every other copy is deleted —
-    /// including the Signed/<UUID>/<name> folders written by earlier
-    /// versions. At launch (keeping nil) the newest existing file wins;
-    /// after a signing, the fresh output is kept. Files inside the user's
-    /// own Signed subfolders are left alone.
-    private static func pruneSignedFiles(keeping keptURL: URL? = nil) {
+    private static func signedDirectory() -> URL? {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Signed", isDirectory: true)
+    }
+
+    /// Earlier versions stored every signed IPA in Signed/<UUID>/<name>,
+    /// so re-signing the same IPA left one full copy per run in Documents.
+    /// Collapse those into Signed/<name>, keeping the newest copy per name;
+    /// the files themselves stay put for the Library tab to list.
+    private static func migrateLegacySignedFiles() {
         let files = FileManager.default
-        guard let documents = files.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-        let signed = documents.appendingPathComponent("Signed", isDirectory: true)
+        guard let signed = signedDirectory() else { return }
         let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .contentModificationDateKey]
         guard let entries = try? files.contentsOfDirectory(at: signed, includingPropertiesForKeys: keys) else { return }
-        func isFile(_ url: URL) -> Bool {
-            (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-        }
-        func modified(_ url: URL) -> Date {
-            (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-        }
-        var candidates: [URL] = []
+        var legacy: [(name: String, url: URL, modified: Date)] = []
         var folders: [URL] = []
-        for entry in entries {
-            if isFile(entry) {
-                candidates.append(entry)
-            } else if (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-                && UUID(uuidString: entry.lastPathComponent) != nil {
-                folders.append(entry)
-                if let inside = try? files.contentsOfDirectory(at: entry, includingPropertiesForKeys: keys) {
-                    candidates.append(contentsOf: inside.filter(isFile))
-                }
+        for entry in entries
+        where (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            && UUID(uuidString: entry.lastPathComponent) != nil {
+            folders.append(entry)
+            guard let inside = try? files.contentsOfDirectory(at: entry, includingPropertiesForKeys: keys) else { continue }
+            for file in inside where (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                legacy.append((file.lastPathComponent, file, modified))
             }
         }
-        var kept = keptURL.flatMap { files.fileExists(atPath: $0.path) ? $0 : nil }
-        if kept == nil, let newest = candidates.max(by: { modified($0) < modified($1) }) {
-            kept = newest
-            if newest.deletingLastPathComponent() != signed {
-                let destination = signed.appendingPathComponent(newest.lastPathComponent)
-                if files.fileExists(atPath: destination.path) { try? files.removeItem(at: destination) }
-                do {
-                    try files.moveItem(at: newest, to: destination)
-                    kept = destination
-                } catch { kept = newest }
+        for file in legacy.sorted(by: { $0.modified > $1.modified }) {
+            let destination = signed.appendingPathComponent(file.name)
+            if files.fileExists(atPath: destination.path) {
+                try? files.removeItem(at: file.url)
+            } else {
+                try? files.moveItem(at: file.url, to: destination)
             }
-        }
-        let keptPath = kept?.resolvingSymlinksInPath().path
-        for candidate in candidates where candidate.resolvingSymlinksInPath().path != keptPath {
-            try? files.removeItem(at: candidate)
         }
         for folder in folders
         where (try? files.contentsOfDirectory(atPath: folder.path).isEmpty) == true {
             try? files.removeItem(at: folder)
         }
+    }
+
+    /// All signed IPAs stored in Signed/, newest first, for the Library tab.
+    static func storedSignedIPAs() -> [StoredSignedIPA] {
+        let files = FileManager.default
+        guard let signed = signedDirectory(),
+              let entries = try? files.contentsOfDirectory(at: signed,
+                includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]) else { return [] }
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+        var stored: [StoredSignedIPA] = []
+        for entry in entries where entry.pathExtension.lowercased() == "ipa" {
+            guard let values = try? entry.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
+            let info = try? MobileIPA(url: entry)
+            stored.append(StoredSignedIPA(
+                url: entry,
+                name: info?.name ?? entry.deletingPathExtension().lastPathComponent,
+                version: info?.version,
+                bundleID: info?.bundleID,
+                icon: info?.icon,
+                size: Int64(values.fileSize ?? 0),
+                modified: values.contentModificationDate))
+        }
+        return stored.sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) }
+    }
+
+    static func deleteStoredSignedIPA(at url: URL) throws {
+        try FileManager.default.removeItem(at: url)
     }
 
     static func importIPA(_ source: URL) throws -> MobileIPA {
@@ -186,8 +212,9 @@ enum MobileSigning {
         guard signed.bundleID == (override?.value ?? ipa.bundleID) else {
             throw MobileFailure(message: "The signed archive has an unexpected Bundle ID.")
         }
-        // The fresh output is the only signed file kept in Signed/ (see
-        // pruneSignedFiles); earlier signed copies are deleted below.
+        // Signed IPAs stay in Signed/ for the Library tab; writing to a
+        // per-name path replaces the previous copy of the same IPA instead
+        // of leaving another one behind.
         let documents = try files.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         let directory = documents.appendingPathComponent("Signed", isDirectory: true)
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -195,9 +222,7 @@ enum MobileSigning {
         do {
             if files.fileExists(atPath: output.path) { try files.removeItem(at: output) }
             try files.moveItem(at: temporary, to: output)
-            let result = try MobileIPA(url: output)
-            pruneSignedFiles(keeping: output)
-            return result
+            return try MobileIPA(url: output)
         } catch {
             try? files.removeItem(at: output)
             throw error

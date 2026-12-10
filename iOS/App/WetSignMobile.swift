@@ -9,15 +9,25 @@ struct WetSignMobile: App {
     }
 }
 
+private enum RootTab {
+    case sign, library, apps
+}
+
 private struct RootTabs: View {
     @StateObject private var model = WetSignModel()
+    @State private var selection: RootTab = .sign
 
     var body: some View {
-        TabView {
+        TabView(selection: $selection) {
             SignScreen(model: model)
                 .tabItem { Label("Sign", systemImage: "signature") }
+                .tag(RootTab.sign)
+            LibraryScreen(model: model, selection: $selection)
+                .tabItem { Label("Library", systemImage: "archivebox") }
+                .tag(RootTab.library)
             AppsScreen(model: model)
                 .tabItem { Label("Apps", systemImage: "square.grid.2x2") }
+                .tag(RootTab.apps)
         }
         .tint(SigningTheme.ink)
     }
@@ -523,6 +533,169 @@ private struct SignScreen: View {
         } else {
             openSettings()
         }
+    }
+}
+
+private struct LibraryScreen: View {
+    @ObservedObject var model: WetSignModel
+    @Binding var selection: RootTab
+    @StateObject private var library = LibraryModel()
+    @State private var deleting: StoredSignedIPA?
+
+    var body: some View {
+        NavigationStack {
+            content
+                .background(SigningTheme.canvas.ignoresSafeArea())
+                .navigationTitle("Library")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { Task { await library.load() } } label: {
+                            Label("Refresh", systemImage: "arrow.clockwise")
+                        }
+                        .disabled(library.loading)
+                    }
+                }
+                .onAppear { Task { await library.load() } }
+                .refreshable { await library.load() }
+                .alert("Delete this signed IPA?", isPresented: Binding(
+                    get: { deleting != nil },
+                    set: { if !$0 { deleting = nil } }
+                )) {
+                    Button("Delete", role: .destructive) {
+                        if let deleting, !model.locked { library.remove(deleting) }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text(deleting.map { "\($0.url.lastPathComponent) will be removed from this device. You can sign the app again anytime." } ?? "")
+                }
+        }
+    }
+
+    private var content: some View {
+        VStack(spacing: 14) {
+            if let error = library.removeError {
+                SigningNotice(message: error, isError: true)
+                    .padding(.horizontal, 20)
+            }
+            listOrEmpty
+        }
+    }
+
+    @ViewBuilder private var listOrEmpty: some View {
+        if library.items.isEmpty && library.loading {
+            ProgressView("Loading signed apps…")
+        } else if library.items.isEmpty {
+            emptyState
+        } else {
+            List {
+                Section {
+                    ForEach(library.items) { item in
+                        row(item)
+                    }
+                } header: {
+                    Text("Signed IPAs")
+                } footer: {
+                    Text("\(library.items.count) on this device · \(ByteCountFormatter.string(fromByteCount: library.totalSize, countStyle: .file)). Swipe a row to delete a file you no longer need.")
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+        }
+    }
+
+    private func row(_ item: StoredSignedIPA) -> some View {
+        HStack(spacing: 12) {
+            AppIcon(data: item.icon, size: 48, fallbackSymbol: "doc.zipper")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name).font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text(metaLine(item))
+                    .font(.footnote)
+                    .foregroundStyle(SigningTheme.muted)
+                    .lineLimit(1)
+                if let bundleID = item.bundleID {
+                    Text(bundleID)
+                        .font(.caption)
+                        .foregroundStyle(SigningTheme.muted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+            }
+            Spacer(minLength: 6)
+            Button { install(item) } label: {
+                Text("Install")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .frame(height: 30)
+                    .background(SigningTheme.tint, in: Capsule())
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.locked)
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button { install(item) } label: {
+                Label("Install", systemImage: "arrow.down.to.line")
+            }
+            ShareLink(item: item.url, preview: SharePreview(item.url.lastPathComponent)) {
+                Label("Share IPA", systemImage: "square.and.arrow.up")
+            }
+            if let bundleID = item.bundleID {
+                Button {
+                    UIPasteboard.general.string = bundleID
+                } label: {
+                    Label("Copy Bundle ID", systemImage: "doc.on.doc")
+                }
+            }
+            Button(role: .destructive) { deleting = item } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button(role: .destructive) { deleting = item } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
+        .disabled(model.locked)
+    }
+
+    private func metaLine(_ item: StoredSignedIPA) -> String {
+        var parts: [String] = []
+        if let version = item.version { parts.append(version) }
+        parts.append(ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file))
+        if let modified = item.modified {
+            parts.append(modified.formatted(date: .abbreviated, time: .omitted))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func install(_ item: StoredSignedIPA) {
+        Task {
+            if await model.adoptSignedFile(item.url) { selection = .sign }
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            SigningGlyph(symbol: "tray", fill: SigningTheme.surface)
+            Text("No signed apps yet")
+                .font(.headline)
+                .foregroundStyle(SigningTheme.muted)
+            Text("Signed IPAs are stored here on this device. Swipe to delete files you no longer need.")
+                .font(.footnote)
+                .foregroundStyle(SigningTheme.muted)
+                .multilineTextAlignment(.center)
+            Button { selection = .sign } label: {
+                Label("Sign an IPA", systemImage: "signature")
+            }
+            .buttonStyle(SigningButtonStyle())
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
