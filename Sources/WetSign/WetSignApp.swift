@@ -279,7 +279,7 @@ private struct SigningSettings: View {
             TextField("Bundle ID prefix", text: $draft,
                       prompt: Text("com.example.").signingPlaceholder())
                 .textFieldStyle(.plain)
-                .font(.system(.body, design: .monospaced))
+                .font(.system(.body))
                 .padding(.horizontal, 10)
                 .frame(height: 34)
                 .signingSurface(radius: SigningTheme.controlRadius, fill: SigningTheme.input)
@@ -382,7 +382,7 @@ private struct SigningSettings: View {
             TextField("Install link server", text: $serverDraft,
                       prompt: Text("https://share.example.com").signingPlaceholder())
                 .textFieldStyle(.plain)
-                .font(.system(.body, design: .monospaced))
+                .font(.system(.body))
                 .padding(.horizontal, 10)
                 .frame(height: 34)
                 .signingSurface(radius: SigningTheme.controlRadius, fill: SigningTheme.input)
@@ -442,7 +442,7 @@ private struct SigningSettings: View {
                 TextField("Paste config", text: $profileDraft,
                           prompt: Text("Base64 configuration").signingPlaceholder())
                     .textFieldStyle(.plain)
-                    .font(.system(.footnote, design: .monospaced))
+                    .font(.system(.footnote))
                     .padding(.horizontal, 10)
                     .frame(height: 34)
                     .signingSurface(radius: SigningTheme.controlRadius, fill: SigningTheme.input)
@@ -827,7 +827,7 @@ private struct SignerView: View {
                     .accessibilityLabel("Bundle ID override")
                     .accessibilityHint(addedPrefix.map { "Automatically starts with \($0)" } ?? "Optional")
             }
-            .font(.system(.subheadline, design: .monospaced))
+            .font(.system(.subheadline))
             .padding(.horizontal, 10)
             .frame(height: 34)
             .background(fieldBackground(.bundleID))

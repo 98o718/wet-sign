@@ -115,6 +115,7 @@ private struct SignScreen: View {
     private enum ScrollTarget { case feedback, result }
 
     var body: some View {
+      NavigationStack {
         GeometryReader { geometry in
             let wide = geometry.size.width >= 690 && !typeSize.isAccessibilitySize
             ScrollViewReader { scroll in
@@ -169,21 +170,17 @@ private struct SignScreen: View {
                 SigningSettings(model: model).tint(SigningTheme.ink)
             }
         }
-    }
-
-    private var workspaceHeader: some View {
-        HStack(spacing: 12) {
-            SigningStamp(width: 69)
-            Spacer(minLength: 0)
-            Button(action: openSettings) {
-                Label("Settings", systemImage: "gearshape")
-                    .labelStyle(.iconOnly)
-                    .font(.title3.weight(.medium))
-                    .frame(width: 44, height: 44)
+        .navigationTitle("Sign")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button(action: openSettings) {
+                    Label("Settings", systemImage: "gearshape").labelStyle(.iconOnly)
+                }
+                .disabled(model.locked)
             }
-            .buttonStyle(MobileGlassButtonStyle(shape: Capsule()))
-            .disabled(model.locked)
         }
+      }
     }
 
     private func workspace(wide: Bool) -> some View {
@@ -191,7 +188,6 @@ private struct SignScreen: View {
             : AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
 
         return VStack(alignment: .leading, spacing: 16) {
-            workspaceHeader
             feedback.id(ScrollTarget.feedback)
             layout {
                 packagePanel
@@ -233,6 +229,7 @@ private struct SignScreen: View {
             bundleIDPanel
                 .disabled(model.ipa == nil || model.locked)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(16)
         .signingSurface()
     }
@@ -285,7 +282,7 @@ private struct SignScreen: View {
                             .font(.subheadline.weight(.semibold))
                         if !editBundleID {
                             Text(identifier.isEmpty ? (original ?? "Keep original") : identifier)
-                                .font(.footnote.monospaced())
+                                .font(.footnote)
                                 .foregroundStyle(SigningTheme.muted)
                                 .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                                 .truncationMode(.middle)
@@ -326,7 +323,7 @@ private struct SignScreen: View {
                         .accessibilityLabel("Bundle ID")
                         .accessibilityHint(addedPrefix.map { "Automatically starts with \($0)" } ?? "")
                 }
-                .font(.body.monospaced())
+                .font(.body)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .frame(minHeight: 48)
@@ -366,6 +363,7 @@ private struct SignScreen: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(16)
         .signingSurface()
     }
@@ -390,7 +388,11 @@ private struct SignScreen: View {
             } else {
                 HStack(spacing: 8) {
                     icon
-                    Text(title).foregroundStyle(SigningTheme.text)
+                    Text(title)
+                        .foregroundStyle(SigningTheme.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .layoutPriority(1)
                     Spacer(minLength: 0)
                     value.layoutPriority(file == nil ? 1 : 0)
                 }
@@ -458,12 +460,16 @@ private struct SignScreen: View {
     @ViewBuilder private func resultActions(_ ipa: MobileIPA, spaced: Bool = false) -> some View {
         let isPhone = UIDevice.current.userInterfaceIdiom == .phone
         let installing = model.installing
+        // Uniform button widths when stacked on iPad; on iPhone the
+        // labels already stretch to the full width.
+        let actionWidth: CGFloat? = isPhone ? nil : 192
 
         ShareLink(item: ipa.url, preview: SharePreview(ipa.url.lastPathComponent)) {
             Label("Share IPA", systemImage: "square.and.arrow.up")
                 .frame(maxWidth: isPhone ? .infinity : nil)
         }
         .buttonStyle(SigningButtonStyle())
+        .frame(width: actionWidth)
         if model.canShareLink {
             if model.sharing {
                 Button(role: .destructive) { model.stopSharing() } label: {
@@ -471,12 +477,14 @@ private struct SignScreen: View {
                         .frame(maxWidth: isPhone ? .infinity : nil)
                 }
                 .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
+                .frame(width: actionWidth)
             } else {
                 Button { model.shareViaServer() } label: {
                     Label("Share Link", systemImage: "link")
                         .frame(maxWidth: isPhone ? .infinity : nil)
                 }
                 .buttonStyle(SigningButtonStyle())
+                .frame(width: actionWidth)
                 .disabled(model.locked)
             }
             if model.publishing {
@@ -485,12 +493,14 @@ private struct SignScreen: View {
                         .frame(maxWidth: isPhone ? .infinity : nil)
                 }
                 .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
+                .frame(width: actionWidth)
             } else {
                 Button { model.publishToApps() } label: {
                     Label("Add to Apps", systemImage: "plus.app")
                         .frame(maxWidth: isPhone ? .infinity : nil)
                 }
                 .buttonStyle(SigningButtonStyle())
+                .frame(width: actionWidth)
                 .disabled(model.locked)
             }
         }
@@ -514,6 +524,7 @@ private struct SignScreen: View {
                 }
         }
         .buttonStyle(SigningButtonStyle(appearance: isPhone ? .secondary : .quiet, destructive: installing))
+        .frame(width: actionWidth)
         .layoutPriority(isPhone ? 1 : 0)
         .accessibilityLabel(installing ? "Cancel transfer" : "Sign Again")
         .disabled(!installing && (model.locked || !model.credentials.isComplete))
@@ -638,6 +649,7 @@ private struct LibraryScreen: View {
     @StateObject private var library = LibraryModel()
     @State private var confirmation: Confirmation?
     @State private var copiedLink = false
+    @State private var showSettings = false
 
     private enum Confirmation {
         case delete(StoredSignedIPA)
@@ -657,6 +669,15 @@ private struct LibraryScreen: View {
                         }
                         .disabled(library.loading)
                     }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { showSettings = true } label: {
+                            Label("Settings", systemImage: "gearshape").labelStyle(.iconOnly)
+                        }
+                        .disabled(model.locked)
+                    }
+                }
+                .sheet(isPresented: $showSettings) {
+                    SigningSettings(model: model).tint(SigningTheme.ink)
                 }
                 .onAppear { Task { await library.load() } }
                 .refreshable { await library.load() }
@@ -1005,11 +1026,6 @@ private struct AppsScreen: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
-                        Button { showSettings = true } label: {
-                            Label("Settings", systemImage: "gearshape").labelStyle(.iconOnly)
-                        }
-                    }
-                    ToolbarItem(placement: .primaryAction) {
                         Button { Task { await apps.load() } } label: {
                             Label("Refresh", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
                         }
@@ -1021,6 +1037,13 @@ private struct AppsScreen: View {
                                 Label("Add App", systemImage: "plus").labelStyle(.iconOnly)
                             }
                             .disabled(apps.uploading)
+                        }
+                    }
+                    // Last, so Settings stays at the trailing edge on
+                    // every tab instead of jumping between screens.
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { showSettings = true } label: {
+                            Label("Settings", systemImage: "gearshape").labelStyle(.iconOnly)
                         }
                     }
                 }
@@ -1421,7 +1444,7 @@ private struct SigningSettings: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.asciiCapable)
-                .font(.body.monospaced())
+                .font(.body)
                 .accessibilityLabel("Bundle ID prefix")
         } header: {
             Text("Bundle ID prefix")
@@ -1442,7 +1465,7 @@ private struct SigningSettings: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
-                .font(.body.monospaced())
+                .font(.body)
                 .accessibilityLabel("Link server")
             SecureField("Upload token", text: $tokenDraft, prompt: Text("For link sharing").signingPlaceholder())
                 .accessibilityLabel("Upload token")
@@ -1478,7 +1501,7 @@ private struct SigningSettings: View {
             TextField("Paste config", text: $profileDraft, prompt: Text("Base64 configuration").signingPlaceholder())
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .font(.footnote.monospaced())
+                .font(.footnote)
                 .accessibilityLabel("Paste configuration")
             Button("Apply Config") { applyProfile() }
                 .disabled(profileDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
