@@ -30,6 +30,13 @@ private struct RootTabs: View {
                 .tag(RootTab.apps)
         }
         .tint(SigningTheme.ink)
+        .onOpenURL { url in
+            selection = .sign
+            model.openIPA(url)
+        }
+        .onChange(of: model.locked) { locked in
+            if !locked { Task { await model.drainPendingOpenIPA() } }
+        }
     }
 }
 

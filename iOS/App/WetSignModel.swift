@@ -28,6 +28,7 @@ final class WetSignModel: ObservableObject {
     @Published private(set) var toast: ViewToast?
 
     private var loaded = false
+    private var pendingOpenIPA: URL?
     private var stored: SigningCredentials?
     private var server: LocalIPA?
     private var operation: Task<Void, Never>?
@@ -80,6 +81,21 @@ final class WetSignModel: ObservableObject {
             stopSharing()
             cancelPublish()
         } catch { self.error = error.localizedDescription }
+    }
+
+    /// An IPA handed to the app from Files (Open In…). Drained once the
+    /// launch cleanup and credential load finish, or the current
+    /// operation ends, so the import never races either.
+    func openIPA(_ url: URL) {
+        guard url.pathExtension.lowercased() == "ipa" else { return }
+        pendingOpenIPA = url
+        Task { await drainPendingOpenIPA() }
+    }
+
+    func drainPendingOpenIPA() async {
+        guard loaded, !locked, let pending = pendingOpenIPA else { return }
+        pendingOpenIPA = nil
+        await importIPA(pending)
     }
 
     func importCredential(_ file: URL, isCertificate: Bool) async {
