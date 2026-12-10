@@ -17,25 +17,83 @@ private struct RootTabs: View {
     @StateObject private var model = WetSignModel()
     @State private var selection: RootTab = .sign
 
+    // iPad gets a custom bottom-left tab pill instead of the system
+    // tab bar floating at the top; iPhone keeps the system bottom bar.
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
     var body: some View {
         TabView(selection: $selection) {
             SignScreen(model: model)
+                .hidesTabBar(isPad)
                 .tabItem { Label("Sign", systemImage: "signature") }
                 .tag(RootTab.sign)
             LibraryScreen(model: model, selection: $selection)
+                .hidesTabBar(isPad)
                 .tabItem { Label("Library", systemImage: "archivebox") }
                 .tag(RootTab.library)
             AppsScreen(model: model, selection: $selection)
+                .hidesTabBar(isPad)
                 .tabItem { Label("Apps", systemImage: "square.grid.2x2") }
                 .tag(RootTab.apps)
         }
         .tint(SigningTheme.ink)
+        .overlay(alignment: .bottomLeading) {
+            if isPad {
+                tabBar
+                    .padding(.leading, 20)
+                    .padding(.bottom, 14)
+            }
+        }
         .onOpenURL { url in
             selection = .sign
             model.openIPA(url)
         }
         .onChange(of: model.locked) { locked in
             if !locked { Task { await model.drainPendingOpenIPA() } }
+        }
+    }
+
+    private var tabBar: some View {
+        HStack(spacing: 4) {
+            tabButton(.sign, title: "Sign", systemImage: "signature")
+            tabButton(.library, title: "Library", systemImage: "archivebox")
+            tabButton(.apps, title: "Apps", systemImage: "square.grid.2x2")
+        }
+        .padding(6)
+        .background {
+            Capsule()
+                .fill(.regularMaterial)
+                .overlay(Capsule().strokeBorder(SigningTheme.line))
+        }
+        .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
+    }
+
+    private func tabButton(_ tab: RootTab, title: String, systemImage: String) -> some View {
+        let selected = selection == tab
+        return Button { selection = tab } label: {
+            Label(title, systemImage: systemImage)
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 16)
+                .frame(minHeight: 40)
+                .foregroundStyle(selected ? SigningTheme.ink : SigningTheme.muted)
+                .background {
+                    Capsule().fill(SigningTheme.ink.opacity(selected ? 0.12 : 0))
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private extension View {
+    /// Hides the system tab bar; the pre-iOS 18 spelling is ignored by
+    /// the floating iPad tab bar, so use the renamed API when present.
+    @ViewBuilder func hidesTabBar(_ hidden: Bool) -> some View {
+        if #available(iOS 18.0, *) {
+            toolbarVisibility(hidden ? .hidden : .automatic, for: .tabBar)
+        } else {
+            toolbar(hidden ? .hidden : .automatic, for: .tabBar)
         }
     }
 }
@@ -192,7 +250,7 @@ private struct SignScreen: View {
             layout {
                 packagePanel
                     .frame(maxWidth: .infinity)
-                setupPanel
+                setupPanel(wide: wide)
                     .frame(maxWidth: wide ? 300 : .infinity)
             }
             if let result = model.result { resultPanel(result, wide: wide).id(ScrollTarget.result) }
@@ -337,7 +395,7 @@ private struct SignScreen: View {
         }
     }
 
-    private var setupPanel: some View {
+    private func setupPanel(wide: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("Signing credentials")
             if let message = model.keychainStatus {
@@ -347,6 +405,9 @@ private struct SignScreen: View {
                 credentialStatus("Certificate", file: model.credentials.certificate)
                 credentialStatus("Provisioning profile", file: model.credentials.profile)
             }
+            // In the stretched wide panel, pin the button to the bottom
+            // instead of leaving empty space below it.
+            if wide { Spacer(minLength: 12) }
             Button(action: openSettings) {
                 Label(
                     model.credentials.isComplete ? "Manage credentials" : "Add credentials",
@@ -460,47 +521,51 @@ private struct SignScreen: View {
     @ViewBuilder private func resultActions(_ ipa: MobileIPA, spaced: Bool = false) -> some View {
         let isPhone = UIDevice.current.userInterfaceIdiom == .phone
         let installing = model.installing
-        // Uniform button widths when stacked on iPad; on iPhone the
-        // labels already stretch to the full width.
-        let actionWidth: CGFloat? = isPhone ? nil : 192
+        // Uniform 192pt buttons when stacked on iPad. The width goes on
+        // the label inside the button style (a frame outside only
+        // centers the capsule), adjusted for the style's horizontal
+        // padding: secondary 14pt per side, quiet 8pt per side. On
+        // iPhone the labels already stretch to the full width.
+        let secondaryWidth: CGFloat? = isPhone ? nil : 164
+        let quietWidth: CGFloat? = isPhone ? nil : 176
 
         ShareLink(item: ipa.url, preview: SharePreview(ipa.url.lastPathComponent)) {
             Label("Share IPA", systemImage: "square.and.arrow.up")
+                .frame(width: secondaryWidth)
                 .frame(maxWidth: isPhone ? .infinity : nil)
         }
         .buttonStyle(SigningButtonStyle())
-        .frame(width: actionWidth)
         if model.canShareLink {
             if model.sharing {
                 Button(role: .destructive) { model.stopSharing() } label: {
                     Label("Cancel", systemImage: "xmark")
+                        .frame(width: quietWidth)
                         .frame(maxWidth: isPhone ? .infinity : nil)
                 }
                 .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
-                .frame(width: actionWidth)
             } else {
                 Button { model.shareViaServer() } label: {
                     Label("Share Link", systemImage: "link")
-                        .frame(maxWidth: isPhone ? .infinity : nil)
+                        .frame(width: secondaryWidth)
+                .frame(maxWidth: isPhone ? .infinity : nil)
                 }
                 .buttonStyle(SigningButtonStyle())
-                .frame(width: actionWidth)
                 .disabled(model.locked)
             }
             if model.publishing {
                 Button(role: .destructive) { model.cancelPublish() } label: {
                     Label("Cancel", systemImage: "xmark")
+                        .frame(width: quietWidth)
                         .frame(maxWidth: isPhone ? .infinity : nil)
                 }
                 .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
-                .frame(width: actionWidth)
             } else {
                 Button { model.publishToApps() } label: {
                     Label("Add to Apps", systemImage: "plus.app")
-                        .frame(maxWidth: isPhone ? .infinity : nil)
+                        .frame(width: secondaryWidth)
+                .frame(maxWidth: isPhone ? .infinity : nil)
                 }
                 .buttonStyle(SigningButtonStyle())
-                .frame(width: actionWidth)
                 .disabled(model.locked)
             }
         }
@@ -514,17 +579,18 @@ private struct SignScreen: View {
             }
         } label: {
             Label("Sign Again", systemImage: "arrow.clockwise")
+                .frame(width: isPhone ? nil : quietWidth)
                 .frame(maxWidth: isPhone ? .infinity : nil)
                 .opacity(installing ? 0 : 1)
                 .overlay {
                     if installing {
                         Label("Cancel", systemImage: "xmark")
-                            .frame(maxWidth: isPhone ? .infinity : nil)
+                            .frame(width: isPhone ? nil : quietWidth)
+                .frame(maxWidth: isPhone ? .infinity : nil)
                     }
                 }
         }
         .buttonStyle(SigningButtonStyle(appearance: isPhone ? .secondary : .quiet, destructive: installing))
-        .frame(width: actionWidth)
         .layoutPriority(isPhone ? 1 : 0)
         .accessibilityLabel(installing ? "Cancel transfer" : "Sign Again")
         .disabled(!installing && (model.locked || !model.credentials.isComplete))
