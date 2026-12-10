@@ -541,6 +541,7 @@ private struct LibraryScreen: View {
     @Binding var selection: RootTab
     @StateObject private var library = LibraryModel()
     @State private var deleting: StoredSignedIPA?
+    @State private var copiedLink = false
 
     var body: some View {
         NavigationStack {
@@ -579,6 +580,7 @@ private struct LibraryScreen: View {
                     guard !Task.isCancelled, library.toast?.id == toast.id else { return }
                     library.dismissToast()
                 }
+                .onChange(of: library.liveLink?.url) { _ in copiedLink = false }
         }
     }
 
@@ -710,6 +712,9 @@ private struct LibraryScreen: View {
                 .accessibilityLabel("Upload progress")
                 .accessibilityValue("\(Int(progress * 100)) percent")
         }
+        if let liveLink = library.liveLink, liveLink.itemURL == item.url {
+            liveLinkPanel(liveLink)
+        }
         }
         .padding(.vertical, 6)
         .contentShape(Rectangle())
@@ -717,13 +722,21 @@ private struct LibraryScreen: View {
             Button { install(item) } label: {
                 Label("Install", systemImage: "arrow.down.to.line")
             }
+            Button { resign(item) } label: {
+                Label("Resign", systemImage: "signature")
+            }
+            .disabled(library.publishing != nil || library.sharing != nil)
             if library.canPublish {
                 Button { library.publish(item) } label: {
                     Label("Add to Apps", systemImage: "plus.app")
                 }
                 .disabled(library.publishing != nil || library.sharing != nil)
             }
-            if library.canShareLink {
+            if let liveLink = library.liveLink, liveLink.itemURL == item.url {
+                Button(role: .destructive) { library.stopShareLink() } label: {
+                    Label("Stop Link", systemImage: "stop.fill")
+                }
+            } else if library.canShareLink {
                 Button { library.share(item) } label: {
                     Label("Share Link", systemImage: "link")
                 }
@@ -764,6 +777,76 @@ private struct LibraryScreen: View {
             library.cancelPublish()
         } else if library.sharing?.url == item.url {
             library.cancelShare()
+        }
+    }
+
+    private func liveLinkPanel(_ liveLink: LibraryModel.LiveLink) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                SigningGlyph(symbol: "link", size: 32, foreground: SigningTheme.success, fill: SigningTheme.surface)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Install link")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SigningTheme.success)
+                    Text(liveLink.url.absoluteString)
+                        .font(.system(.footnote, design: .monospaced))
+                        .foregroundStyle(SigningTheme.muted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+                Spacer(minLength: 8)
+                Button(role: .destructive) { library.stopShareLink() } label: {
+                    Image(systemName: "xmark")
+                        .font(.footnote.weight(.semibold))
+                }
+                .accessibilityLabel("Stop install link")
+            }
+            HStack(spacing: 10) {
+                Button { copyLink(liveLink.url) } label: {
+                    Label(copiedLink ? "Copied" : "Copy", systemImage: copiedLink ? "checkmark" : "doc.on.doc")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 14)
+                        .frame(height: 36)
+                        .background(SigningTheme.tint, in: Capsule())
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                ShareLink(item: liveLink.url) {
+                    Label("Send Link", systemImage: "square.and.arrow.up")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 14)
+                        .frame(height: 36)
+                        .background(SigningTheme.tint, in: Capsule())
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(12)
+        .signingSurface(fill: SigningTheme.successFill)
+    }
+
+    private func copyLink(_ url: URL) {
+        UIPasteboard.general.string = url.absoluteString
+        copiedLink = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.6))
+            copiedLink = false
+        }
+    }
+
+    /// Loads the stored file as the Sign screen's source and, when signing
+    /// credentials are ready, signs it again right away.
+    private func resign(_ item: StoredSignedIPA) {
+        Task {
+            await model.importIPA(item.url)
+            selection = .sign
+            if model.credentials.isComplete, model.ipa != nil {
+                await model.sign()
+            }
         }
     }
 

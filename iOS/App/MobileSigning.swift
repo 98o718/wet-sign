@@ -197,7 +197,11 @@ enum MobileSigning {
               files.createFile(atPath: prov.path, contents: profile.contents, attributes: attributes) else {
             throw MobileFailure(message: "Could not prepare the signing credentials.")
         }
-        let name = ipa.url.deletingPathExtension().lastPathComponent + "-signed.ipa"
+        // Re-signing an already-signed file (e.g. from the Library) keeps
+        // its name instead of growing another "-signed" suffix each time.
+        let baseName = ipa.url.deletingPathExtension().lastPathComponent
+        let trimmedBase = baseName.hasSuffix("-signed") ? String(baseName.dropLast("-signed".count)) : baseName
+        let name = trimmedBase + "-signed.ipa"
         let temporary = work.appendingPathComponent(name)
         let code = wet_sign_run(ipa.url.path, cert.path, prov.path, credentials.password, replacement, work.path, temporary.path)
         switch code {

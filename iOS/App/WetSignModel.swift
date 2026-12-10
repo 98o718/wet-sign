@@ -521,6 +521,13 @@ final class LibraryModel: ObservableObject {
         let error: Bool
     }
 
+    /// A temporary install link created from a Library item, with controls
+    /// shown in its row until stopped.
+    struct LiveLink {
+        let itemURL: URL
+        let url: URL
+    }
+
     @Published private(set) var items: [StoredSignedIPA] = []
     @Published private(set) var loading = false
     @Published private(set) var toast: Toast?
@@ -528,11 +535,13 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var publishProgress: Double = 0
     @Published private(set) var sharing: StoredSignedIPA?
     @Published private(set) var shareProgress: Double = 0
+    @Published private(set) var liveLink: LiveLink?
 
     private var publishTask: Task<Void, Never>?
     private var publishLinkID: String?
     private var shareTask: Task<Void, Never>?
     private var shareLinkID: String?
+    private var shareClient: LinkServerClient?
 
     var totalSize: Int64 { items.reduce(0) { $0 + $1.size } }
     var canPublish: Bool {
@@ -555,6 +564,7 @@ final class LibraryModel: ObservableObject {
     }
 
     func remove(_ item: StoredSignedIPA) {
+        if liveLink?.itemURL == item.url { retireLiveLink(notify: false) }
         do {
             try MobileSigning.deleteStoredSignedIPA(at: item.url)
             items.removeAll { $0.url == item.url }
@@ -625,8 +635,9 @@ final class LibraryModel: ObservableObject {
         publishProgress = 0
     }
 
-    /// Uploads to the link server as a temporary (24h) install link and
-    /// copies the link to the clipboard on success.
+    /// Uploads to the link server as a temporary (24h) install link. On
+    /// success the link stays live in the item's row (liveLink) with copy /
+    /// send / stop controls, until stopped or replaced by a new share.
     func share(_ item: StoredSignedIPA) {
         guard sharing == nil, publishing == nil, let base = LinkServerSettings.serverURL,
               let token = LinkServerSettings.uploadToken, !token.isEmpty else { return }
@@ -634,10 +645,12 @@ final class LibraryModel: ObservableObject {
             showToast("Could not read app information from \(item.url.lastPathComponent).", error: true)
             return
         }
+        retireLiveLink(notify: false)
         sharing = item
         shareProgress = 0
         shareLinkID = nil
         let client = LinkServerClient(base: base, token: token)
+        shareClient = client
         let metadata = AppMetadata(bundleID: bundleID, name: item.name, version: item.version ?? "1")
         shareTask = Task { [weak self] in
             guard let self else { return }
@@ -655,19 +668,21 @@ final class LibraryModel: ObservableObject {
                     try? await client.uploadIcon(id: url.lastPathComponent, data: icon)
                 }
                 guard !Task.isCancelled else { return }
-                UIPasteboard.general.string = url.absoluteString
+                self.liveLink = LiveLink(itemURL: item.url, url: url)
                 self.sharing = nil
                 self.shareTask = nil
-                self.shareLinkID = nil
-                self.showToast("Install link copied to clipboard. It expires in 24 hours.")
             } catch is CancellationError {
                 // cancelShare() already reset the state.
             } catch {
                 guard !Task.isCancelled else { return }
                 self.showToast((error as? LinkServerError)?.message ?? error.localizedDescription, error: true)
+                if let id = self.shareLinkID {
+                    Task.detached { try? await client.delete(id: id) }
+                }
                 self.sharing = nil
                 self.shareTask = nil
                 self.shareLinkID = nil
+                self.shareClient = nil
             }
         }
     }
@@ -681,7 +696,30 @@ final class LibraryModel: ObservableObject {
             Task.detached { try? await client.delete(id: id) }
         }
         shareLinkID = nil
+        shareClient = nil
         sharing = nil
         shareProgress = 0
+    }
+
+    /// Stops the live install link: removes it from the link server so the
+    /// URL stops working immediately instead of expiring after 24 hours.
+    func stopShareLink() {
+        retireLiveLink(notify: true)
+    }
+
+    private func retireLiveLink(notify: Bool) {
+        guard let liveLink else { return }
+        self.liveLink = nil
+        let id = shareLinkID ?? liveLink.url.lastPathComponent
+        if let shareClient {
+            Task.detached { try? await shareClient.delete(id: id) }
+        } else if let base = LinkServerSettings.serverURL,
+                  let token = LinkServerSettings.uploadToken {
+            let client = LinkServerClient(base: base, token: token)
+            Task.detached { try? await client.delete(id: id) }
+        }
+        shareLinkID = nil
+        shareClient = nil
+        if notify { showToast("Install link stopped.") }
     }
 }
