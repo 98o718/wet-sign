@@ -569,61 +569,54 @@ private struct LibraryScreen: View {
                 } message: {
                     Text(deleting.map { "\($0.url.lastPathComponent) will be removed from this device. You can sign the app again anytime." } ?? "")
                 }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    toastView
+                }
+                .animation(.easeOut(duration: 0.25), value: library.toast?.id)
+                .task(id: library.toast?.id) {
+                    guard let toast = library.toast else { return }
+                    try? await Task.sleep(for: .seconds(toast.error ? 6 : 3.5))
+                    guard !Task.isCancelled, library.toast?.id == toast.id else { return }
+                    library.dismissToast()
+                }
         }
     }
 
     private var content: some View {
-        VStack(spacing: 14) {
-            if let error = library.removeError {
-                SigningNotice(message: error, isError: true)
-                    .padding(.horizontal, 20)
-            }
-            if let error = library.publishError {
-                SigningNotice(message: error, isError: true)
-                    .padding(.horizontal, 20)
-            }
-            if let status = library.publishStatus {
-                SigningNotice(message: status)
-                    .padding(.horizontal, 20)
-            }
-            if let publishing = library.publishing {
-                publishCard(publishing)
-            }
-            listOrEmpty
-        }
+        listOrEmpty
     }
 
-    private func publishCard(_ item: StoredSignedIPA) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                SigningGlyph(symbol: "plus.app", fill: SigningTheme.surface)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Adding to Apps… \(Int(library.publishProgress * 100))%")
-                        .font(.subheadline.weight(.semibold))
-                    Text(item.name)
-                        .font(.footnote)
-                        .foregroundStyle(SigningTheme.muted)
-                        .lineLimit(1)
+    @ViewBuilder private var toastView: some View {
+        if let toast = library.toast {
+            HStack(spacing: 9) {
+                Image(systemName: toast.error ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                    .foregroundStyle(toast.error ? SigningTheme.error : SigningTheme.success)
+                    .accessibilityHidden(true)
+                Text(toast.message)
+                    .font(.footnote)
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button { library.dismissToast() } label: {
+                    Image(systemName: "xmark")
+                        .font(.footnote.weight(.semibold))
                 }
-                Spacer(minLength: 0)
-                Button("Cancel") { library.cancelPublish() }
-                    .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss")
             }
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(SigningTheme.line)
-                    Capsule().fill(SigningTheme.tint)
-                        .frame(width: max(self.library.publishProgress * geometry.size.width, 7))
-                }
+            .foregroundStyle(SigningTheme.text)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: SigningTheme.controlRadius))
+            .overlay {
+                RoundedRectangle(cornerRadius: SigningTheme.controlRadius)
+                    .strokeBorder(SigningTheme.line)
+                    .allowsHitTesting(false)
             }
-            .frame(height: 7)
-            .animation(.easeOut(duration: 0.25), value: library.publishProgress)
-            .accessibilityLabel("Upload progress")
-            .accessibilityValue("\(Int(library.publishProgress * 100)) percent")
+            .padding(.horizontal, 20)
+            .padding(.bottom, 10)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
-        .padding(16)
-        .signingSurface()
-        .padding(.horizontal, 20)
     }
 
     @ViewBuilder private var listOrEmpty: some View {
@@ -672,12 +665,14 @@ private struct LibraryScreen: View {
     }
 
     private func row(_ item: StoredSignedIPA) -> some View {
+        let progress = uploadProgress(for: item)
+        return VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 12) {
             AppIcon(data: item.icon, size: 48, fallbackSymbol: "doc.zipper")
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name).font(.subheadline.weight(.semibold))
                     .lineLimit(1)
-                Text(metaLine(item))
+                Text(progress.map { "Uploading… \($0 < 1 ? Int($0 * 100) : 100)%" } ?? metaLine(item))
                     .font(.footnote)
                     .foregroundStyle(SigningTheme.muted)
                     .lineLimit(1)
@@ -691,16 +686,30 @@ private struct LibraryScreen: View {
                 }
             }
             Spacer(minLength: 6)
-            Button { install(item) } label: {
-                Text("Install")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 14)
-                    .frame(height: 30)
-                    .background(SigningTheme.tint, in: Capsule())
-                    .contentShape(Rectangle())
+            if progress != nil {
+                Button("Cancel") { cancelUpload(for: item) }
+                    .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
+            } else {
+                Button { install(item) } label: {
+                    Text("Install")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .frame(height: 30)
+                        .background(SigningTheme.tint, in: Capsule())
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(model.locked)
             }
-            .buttonStyle(.plain)
-            .disabled(model.locked)
+        }
+        if let progress {
+            ProgressView(value: progress)
+                .progressViewStyle(.linear)
+                .tint(SigningTheme.ink)
+                .animation(.easeOut(duration: 0.25), value: progress)
+                .accessibilityLabel("Upload progress")
+                .accessibilityValue("\(Int(progress * 100)) percent")
+        }
         }
         .padding(.vertical, 6)
         .contentShape(Rectangle())
@@ -712,7 +721,13 @@ private struct LibraryScreen: View {
                 Button { library.publish(item) } label: {
                     Label("Add to Apps", systemImage: "plus.app")
                 }
-                .disabled(library.publishing != nil)
+                .disabled(library.publishing != nil || library.sharing != nil)
+            }
+            if library.canShareLink {
+                Button { library.share(item) } label: {
+                    Label("Share Link", systemImage: "link")
+                }
+                .disabled(library.publishing != nil || library.sharing != nil)
             }
             ShareLink(item: item.url, preview: SharePreview(item.url.lastPathComponent)) {
                 Label("Share IPA", systemImage: "square.and.arrow.up")
@@ -736,6 +751,20 @@ private struct LibraryScreen: View {
         if let version = item.version { parts.append(version) }
         parts.append(ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file))
         return parts.joined(separator: " · ")
+    }
+
+    private func uploadProgress(for item: StoredSignedIPA) -> Double? {
+        if library.publishing?.url == item.url { return library.publishProgress }
+        if library.sharing?.url == item.url { return library.shareProgress }
+        return nil
+    }
+
+    private func cancelUpload(for item: StoredSignedIPA) {
+        if library.publishing?.url == item.url {
+            library.cancelPublish()
+        } else if library.sharing?.url == item.url {
+            library.cancelShare()
+        }
     }
 
     private func install(_ item: StoredSignedIPA) {

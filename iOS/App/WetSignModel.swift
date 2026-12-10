@@ -515,51 +515,63 @@ final class AppsModel: ObservableObject {
 /// Library tab for manual cleanup.
 @MainActor
 final class LibraryModel: ObservableObject {
+    struct Toast: Identifiable {
+        let id = UUID()
+        let message: String
+        let error: Bool
+    }
+
     @Published private(set) var items: [StoredSignedIPA] = []
     @Published private(set) var loading = false
-    @Published private(set) var removeError: String?
+    @Published private(set) var toast: Toast?
     @Published private(set) var publishing: StoredSignedIPA?
     @Published private(set) var publishProgress: Double = 0
-    @Published private(set) var publishError: String?
-    @Published private(set) var publishStatus: String?
+    @Published private(set) var sharing: StoredSignedIPA?
+    @Published private(set) var shareProgress: Double = 0
 
     private var publishTask: Task<Void, Never>?
     private var publishLinkID: String?
+    private var shareTask: Task<Void, Never>?
+    private var shareLinkID: String?
 
     var totalSize: Int64 { items.reduce(0) { $0 + $1.size } }
     var canPublish: Bool {
         LinkServerSettings.serverURL != nil && !(LinkServerSettings.uploadToken ?? "").isEmpty
     }
+    var canShareLink: Bool { canPublish }
+
+    func showToast(_ message: String, error: Bool = false) {
+        toast = Toast(message: message, error: error)
+    }
+
+    func dismissToast() {
+        toast = nil
+    }
 
     func load() async {
         loading = true
-        removeError = nil
         defer { loading = false }
         items = await Task.detached(priority: .userInitiated) { MobileSigning.storedSignedIPAs() }.value
     }
 
     func remove(_ item: StoredSignedIPA) {
-        removeError = nil
         do {
             try MobileSigning.deleteStoredSignedIPA(at: item.url)
             items.removeAll { $0.url == item.url }
         } catch {
-            removeError = "Could not delete \(item.name). \(error.localizedDescription)"
+            showToast("Could not delete \(item.name). \(error.localizedDescription)", error: true)
         }
     }
 
     func publish(_ item: StoredSignedIPA) {
-        guard publishing == nil, let base = LinkServerSettings.serverURL,
+        guard publishing == nil, sharing == nil, let base = LinkServerSettings.serverURL,
               let token = LinkServerSettings.uploadToken, !token.isEmpty else { return }
         guard let bundleID = item.bundleID, !bundleID.isEmpty else {
-            publishError = "Could not read app information from \(item.url.lastPathComponent)."
-            publishStatus = nil
+            showToast("Could not read app information from \(item.url.lastPathComponent).", error: true)
             return
         }
         publishing = item
         publishProgress = 0
-        publishError = nil
-        publishStatus = nil
         publishLinkID = nil
         let client = LinkServerClient(base: base, token: token)
         let metadata = AppMetadata(bundleID: bundleID, name: item.name, version: item.version ?? "1")
@@ -587,12 +599,12 @@ final class LibraryModel: ObservableObject {
                 self.publishing = nil
                 self.publishTask = nil
                 self.publishLinkID = nil
-                self.publishStatus = "Added to Apps. Open the Apps tab to see it."
+                self.showToast("Added to Apps. Open the Apps tab to see it.")
             } catch is CancellationError {
                 // cancelPublish() already reset the state.
             } catch {
                 guard !Task.isCancelled else { return }
-                self.publishError = (error as? LinkServerError)?.message ?? error.localizedDescription
+                self.showToast((error as? LinkServerError)?.message ?? error.localizedDescription, error: true)
                 self.publishing = nil
                 self.publishTask = nil
                 self.publishLinkID = nil
@@ -611,5 +623,65 @@ final class LibraryModel: ObservableObject {
         publishLinkID = nil
         publishing = nil
         publishProgress = 0
+    }
+
+    /// Uploads to the link server as a temporary (24h) install link and
+    /// copies the link to the clipboard on success.
+    func share(_ item: StoredSignedIPA) {
+        guard sharing == nil, publishing == nil, let base = LinkServerSettings.serverURL,
+              let token = LinkServerSettings.uploadToken, !token.isEmpty else { return }
+        guard let bundleID = item.bundleID, !bundleID.isEmpty else {
+            showToast("Could not read app information from \(item.url.lastPathComponent).", error: true)
+            return
+        }
+        sharing = item
+        shareProgress = 0
+        shareLinkID = nil
+        let client = LinkServerClient(base: base, token: token)
+        let metadata = AppMetadata(bundleID: bundleID, name: item.name, version: item.version ?? "1")
+        shareTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let url = try await client.upload(
+                    file: item.url, metadata: metadata,
+                    linkID: { link in
+                        Task { @MainActor in self.shareLinkID = link }
+                    },
+                    progress: { fraction in
+                        Task { @MainActor in self.shareProgress = max(self.shareProgress, fraction) }
+                    }
+                )
+                if let icon = item.icon {
+                    try? await client.uploadIcon(id: url.lastPathComponent, data: icon)
+                }
+                guard !Task.isCancelled else { return }
+                UIPasteboard.general.string = url.absoluteString
+                self.sharing = nil
+                self.shareTask = nil
+                self.shareLinkID = nil
+                self.showToast("Install link copied to clipboard. It expires in 24 hours.")
+            } catch is CancellationError {
+                // cancelShare() already reset the state.
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.showToast((error as? LinkServerError)?.message ?? error.localizedDescription, error: true)
+                self.sharing = nil
+                self.shareTask = nil
+                self.shareLinkID = nil
+            }
+        }
+    }
+
+    func cancelShare() {
+        shareTask?.cancel()
+        shareTask = nil
+        if let id = shareLinkID, let base = LinkServerSettings.serverURL,
+           let token = LinkServerSettings.uploadToken {
+            let client = LinkServerClient(base: base, token: token)
+            Task.detached { try? await client.delete(id: id) }
+        }
+        shareLinkID = nil
+        sharing = nil
+        shareProgress = 0
     }
 }
