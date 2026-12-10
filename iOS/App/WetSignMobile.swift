@@ -556,7 +556,10 @@ private struct SignScreen: View {
     }
 
     private func signStopButton() -> some View {
-        Button(role: .destructive) { model.removeShareLink() } label: {
+        Button(role: .destructive) {
+            model.removeShareLink()
+            model.showToast("Install link stopped.")
+        } label: {
             HStack(spacing: 7) {
                 Image(systemName: "stop.fill")
                 Text("Stop").lineLimit(1)
