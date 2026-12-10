@@ -17,81 +17,25 @@ private struct RootTabs: View {
     @StateObject private var model = WetSignModel()
     @State private var selection: RootTab = .sign
 
-    // iPad gets a custom bottom-left tab pill instead of the system
-    // tab bar floating at the top; iPhone keeps the system bottom bar.
-    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
-
     var body: some View {
         TabView(selection: $selection) {
             SignScreen(model: model)
-                .hidesTabBar(isPad)
                 .tabItem { Label("Sign", systemImage: "signature") }
                 .tag(RootTab.sign)
             LibraryScreen(model: model, selection: $selection)
-                .hidesTabBar(isPad)
                 .tabItem { Label("Library", systemImage: "archivebox") }
                 .tag(RootTab.library)
             AppsScreen(model: model, selection: $selection)
-                .hidesTabBar(isPad)
                 .tabItem { Label("Apps", systemImage: "square.grid.2x2") }
                 .tag(RootTab.apps)
         }
         .tint(SigningTheme.ink)
-        .overlay(alignment: .bottomLeading) {
-            if isPad {
-                tabBar
-                    .padding(.leading, 20)
-                    .padding(.bottom, 14)
-            }
-        }
         .onOpenURL { url in
             selection = .sign
             model.openIPA(url)
         }
         .onChange(of: model.locked) { locked in
             if !locked { Task { await model.drainPendingOpenIPA() } }
-        }
-    }
-
-    private var tabBar: some View {
-        HStack(spacing: 4) {
-            tabButton(.sign, title: "Sign", systemImage: "signature")
-            tabButton(.library, title: "Library", systemImage: "archivebox")
-            tabButton(.apps, title: "Apps", systemImage: "square.grid.2x2")
-        }
-        .padding(6)
-        .mobileButtonGlass(enabled: true, pressed: false, in: Capsule())
-        .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
-    }
-
-    private func tabButton(_ tab: RootTab, title: String, systemImage: String) -> some View {
-        let selected = selection == tab
-        return Button { selection = tab } label: {
-            Label(title, systemImage: systemImage)
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 16)
-                // 42pt segment + 6pt container padding = 54pt pill,
-                // matching the Install action height.
-                .frame(minHeight: 42)
-                .foregroundStyle(selected ? SigningTheme.ink : SigningTheme.muted)
-                .background {
-                    Capsule().fill(SigningTheme.ink.opacity(selected ? 0.12 : 0))
-                }
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-private extension View {
-    /// Hides the system tab bar; the pre-iOS 18 spelling is ignored by
-    /// the floating iPad tab bar, so use the renamed API when present.
-    @ViewBuilder func hidesTabBar(_ hidden: Bool) -> some View {
-        if #available(iOS 18.0, *) {
-            toolbarVisibility(hidden ? .hidden : .automatic, for: .tabBar)
-        } else {
-            toolbar(hidden ? .hidden : .automatic, for: .tabBar)
         }
     }
 }
