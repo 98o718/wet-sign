@@ -590,31 +590,36 @@ private struct LibraryScreen: View {
 
     @ViewBuilder private var toastView: some View {
         if let toast = library.toast {
-            HStack(spacing: 9) {
-                Image(systemName: toast.error ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                    .foregroundStyle(toast.error ? SigningTheme.error : SigningTheme.success)
-                    .accessibilityHidden(true)
+            HStack(spacing: 10) {
+                SigningGlyph(
+                    symbol: toast.error ? "exclamationmark" : "checkmark",
+                    size: 32,
+                    foreground: toast.error ? SigningTheme.error : SigningTheme.success,
+                    fill: toast.error ? SigningTheme.errorFill : Color.white)
                 Text(toast.message)
-                    .font(.footnote)
+                    .font(.footnote.weight(.medium))
                     .lineLimit(2)
                 Spacer(minLength: 8)
                 Button { library.dismissToast() } label: {
-                    Image(systemName: "xmark")
-                        .font(.footnote.weight(.semibold))
+                    SigningGlyph(symbol: "xmark", size: 28, foreground: SigningTheme.ink, fill: SigningTheme.surface)
                 }
-                .buttonStyle(.plain)
                 .accessibilityLabel("Dismiss")
             }
             .foregroundStyle(SigningTheme.text)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: SigningTheme.controlRadius))
+            .mobileButtonGlass(
+                tint: toast.error ? SigningTheme.error.opacity(0.14) : SigningTheme.success.opacity(0.14),
+                enabled: true,
+                pressed: false,
+                in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: SigningTheme.controlRadius)
-                    .strokeBorder(SigningTheme.line)
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(SigningTheme.line.opacity(0.5))
                     .allowsHitTesting(false)
             }
+            .shadow(color: .black.opacity(0.10), radius: 12, x: 0, y: 4)
             .padding(.horizontal, 20)
             .padding(.bottom, 10)
             .transition(.move(edge: .bottom).combined(with: .opacity))
