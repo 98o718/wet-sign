@@ -216,6 +216,10 @@ private struct SigningSettings: View {
     @State private var profileDraft = ""
     @State private var profileStatus: String?
     @State private var profileFailed = false
+    @State private var defaultHandlerName: String?
+    @State private var isDefaultApp = false
+    @State private var settingDefault = false
+    @State private var defaultFailed = false
     @FocusState private var prefixFocused: Bool
 
     private var validPrefix: Bool { BundleID.normalizedPrefix(draft) != nil }
@@ -230,6 +234,7 @@ private struct SigningSettings: View {
                 .font(.system(size: 25, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             prefixField
+            defaultAppField
             linkServerField
             profileField
 
@@ -260,6 +265,7 @@ private struct SigningSettings: View {
             serverDraft = LinkServerSettings.serverURL?.absoluteString ?? ""
             tokenDraft = LinkServerSettings.uploadToken ?? ""
             readDraft = LinkServerSettings.readToken ?? ""
+            refreshDefaultHandler()
         }
     }
 
@@ -294,6 +300,78 @@ private struct SigningSettings: View {
         }
         .padding(16)
         .signingSurface()
+    }
+
+    private var defaultAppField: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("IPA files")
+                .font(.subheadline.weight(.semibold))
+                .accessibilityHidden(true)
+            HStack(spacing: 7) {
+                Button(action: setDefaultApp) {
+                    Label(settingDefault ? "Setting…" : "Make Default for IPA", systemImage: "app.badge")
+                }
+                .macSigningButton(appearance: .quiet)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(isDefaultApp || settingDefault)
+                .help("Open IPA files in Wet Sign by default")
+                Spacer(minLength: 0)
+                if isDefaultApp {
+                    Label("Default", systemImage: "checkmark.circle")
+                        .font(.footnote)
+                        .foregroundStyle(SigningTheme.success)
+                }
+            }
+            Text(defaultHandlerText)
+                .font(.footnote)
+                .foregroundStyle(defaultFailed ? SigningTheme.error : SigningTheme.muted)
+                .lineLimit(2, reservesSpace: true)
+        }
+        .padding(16)
+        .signingSurface()
+    }
+
+    private var defaultHandlerText: String {
+        if defaultFailed {
+            return "Could not change the default app. In Finder, use Get Info > Change All… on an IPA file instead."
+        }
+        if isDefaultApp {
+            return "Double-clicking an IPA file opens it in Wet Sign."
+        }
+        if let defaultHandlerName {
+            return "\(defaultHandlerName) currently opens IPA files."
+        }
+        return "No app currently opens IPA files by default."
+    }
+
+    private func refreshDefaultHandler() {
+        guard let type = FileKind.ipa.contentTypes.first,
+              let handler = NSWorkspace.shared.urlForApplication(toOpen: type),
+              let handlerID = Bundle(url: handler)?.bundleIdentifier else {
+            defaultHandlerName = nil
+            isDefaultApp = false
+            return
+        }
+        isDefaultApp = handlerID == Bundle.main.bundleIdentifier
+        defaultHandlerName = handler.deletingPathExtension().lastPathComponent
+    }
+
+    private func setDefaultApp() {
+        guard !settingDefault, !isDefaultApp,
+              let type = FileKind.ipa.contentTypes.first else { return }
+        settingDefault = true
+        defaultFailed = false
+        Task {
+            defer { settingDefault = false }
+            do {
+                try await NSWorkspace.shared.setDefaultApplication(
+                    at: Bundle.main.bundleURL, toOpen: type)
+                refreshDefaultHandler()
+                if !isDefaultApp { defaultFailed = true }
+            } catch {
+                defaultFailed = true
+            }
+        }
     }
 
     private var linkServerField: some View {
@@ -609,6 +687,7 @@ private struct SignerView: View {
         .tint(SigningTheme.ink)
         .task { await restoreCredentials() }
         .task(id: selection?.id) { await loadAppInfo() }
+        .onOpenURL { url in select(url, as: .ipa) }
         .onDisappear {
             linkShare.stop()
             appsPublish.cancel()
