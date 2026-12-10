@@ -774,13 +774,8 @@ private struct LibraryScreen: View {
             } else {
                 Button { install(item) } label: {
                     Text("Install")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 14)
-                        .frame(height: 30)
-                        .background(SigningTheme.tint, in: Capsule())
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SigningButtonStyle())
                 .disabled(model.locked)
             }
         }
