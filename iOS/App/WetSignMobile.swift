@@ -60,11 +60,7 @@ private struct RootTabs: View {
             tabButton(.apps, title: "Apps", systemImage: "square.grid.2x2")
         }
         .padding(6)
-        .background {
-            Capsule()
-                .fill(.regularMaterial)
-                .overlay(Capsule().strokeBorder(SigningTheme.line))
-        }
+        .mobileButtonGlass(enabled: true, pressed: false, in: Capsule())
         .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
     }
 
@@ -74,7 +70,9 @@ private struct RootTabs: View {
             Label(title, systemImage: systemImage)
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 16)
-                .frame(minHeight: 40)
+                // 42pt segment + 6pt container padding = 54pt pill,
+                // matching the Install action height.
+                .frame(minHeight: 42)
                 .foregroundStyle(selected ? SigningTheme.ink : SigningTheme.muted)
                 .background {
                     Capsule().fill(SigningTheme.ink.opacity(selected ? 0.12 : 0))
