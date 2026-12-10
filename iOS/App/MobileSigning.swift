@@ -62,37 +62,56 @@ enum MobileSigning {
                 try? files.removeItem(at: entry)
             }
         }
-        migrateLegacySignedFiles()
+        pruneSignedFiles()
     }
 
-    /// Earlier versions stored every signed IPA in Signed/<UUID>/<name>,
-    /// so re-signing the same IPA left one full copy per run in Documents.
-    /// Collapse those into Signed/<name>, keeping the newest copy per name.
-    private static func migrateLegacySignedFiles() {
+    /// Signed IPAs in Documents/Signed are handoff files for the result
+    /// panel, not an archive: only the newest one is kept (so it stays
+    /// reachable from the Files app) and every other copy is deleted —
+    /// including the Signed/<UUID>/<name> folders written by earlier
+    /// versions. At launch (keeping nil) the newest existing file wins;
+    /// after a signing, the fresh output is kept. Files inside the user's
+    /// own Signed subfolders are left alone.
+    private static func pruneSignedFiles(keeping keptURL: URL? = nil) {
         let files = FileManager.default
         guard let documents = files.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
         let signed = documents.appendingPathComponent("Signed", isDirectory: true)
         let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .contentModificationDateKey]
         guard let entries = try? files.contentsOfDirectory(at: signed, includingPropertiesForKeys: keys) else { return }
-        var legacy: [(name: String, url: URL, modified: Date)] = []
+        func isFile(_ url: URL) -> Bool {
+            (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        }
+        func modified(_ url: URL) -> Date {
+            (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+        }
+        var candidates: [URL] = []
         var folders: [URL] = []
-        for entry in entries
-        where (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-            && UUID(uuidString: entry.lastPathComponent) != nil {
-            folders.append(entry)
-            guard let inside = try? files.contentsOfDirectory(at: entry, includingPropertiesForKeys: keys) else { continue }
-            for file in inside where (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
-                let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                legacy.append((file.lastPathComponent, file, modified))
+        for entry in entries {
+            if isFile(entry) {
+                candidates.append(entry)
+            } else if (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                && UUID(uuidString: entry.lastPathComponent) != nil {
+                folders.append(entry)
+                if let inside = try? files.contentsOfDirectory(at: entry, includingPropertiesForKeys: keys) {
+                    candidates.append(contentsOf: inside.filter(isFile))
+                }
             }
         }
-        for file in legacy.sorted(by: { $0.modified > $1.modified }) {
-            let destination = signed.appendingPathComponent(file.name)
-            if files.fileExists(atPath: destination.path) {
-                try? files.removeItem(at: file.url)
-            } else {
-                try? files.moveItem(at: file.url, to: destination)
+        var kept = keptURL.flatMap { files.fileExists(atPath: $0.path) ? $0 : nil }
+        if kept == nil, let newest = candidates.max(by: { modified($0) < modified($1) }) {
+            kept = newest
+            if newest.deletingLastPathComponent() != signed {
+                let destination = signed.appendingPathComponent(newest.lastPathComponent)
+                if files.fileExists(atPath: destination.path) { try? files.removeItem(at: destination) }
+                do {
+                    try files.moveItem(at: newest, to: destination)
+                    kept = destination
+                } catch { kept = newest }
             }
+        }
+        let keptPath = kept?.resolvingSymlinksInPath().path
+        for candidate in candidates where candidate.resolvingSymlinksInPath().path != keptPath {
+            try? files.removeItem(at: candidate)
         }
         for folder in folders
         where (try? files.contentsOfDirectory(atPath: folder.path).isEmpty) == true {
@@ -167,8 +186,8 @@ enum MobileSigning {
         guard signed.bundleID == (override?.value ?? ipa.bundleID) else {
             throw MobileFailure(message: "The signed archive has an unexpected Bundle ID.")
         }
-        // One file per signed name in Signed/: re-signing the same IPA
-        // replaces the previous copy instead of leaving another behind.
+        // The fresh output is the only signed file kept in Signed/ (see
+        // pruneSignedFiles); earlier signed copies are deleted below.
         let documents = try files.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         let directory = documents.appendingPathComponent("Signed", isDirectory: true)
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -176,7 +195,9 @@ enum MobileSigning {
         do {
             if files.fileExists(atPath: output.path) { try files.removeItem(at: output) }
             try files.moveItem(at: temporary, to: output)
-            return try MobileIPA(url: output)
+            let result = try MobileIPA(url: output)
+            pruneSignedFiles(keeping: output)
+            return result
         } catch {
             try? files.removeItem(at: output)
             throw error
