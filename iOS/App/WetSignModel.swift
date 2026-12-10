@@ -40,6 +40,9 @@ final class WetSignModel: ObservableObject {
         loaded = true
         busy = "Loading…"
         defer { busy = nil }
+        // Sweep tmp copies and legacy Signed folders from earlier launches;
+        // busy blocks imports until this finishes.
+        await Task.detached { MobileSigning.cleanupFromPreviousLaunch() }.value
         do {
             stored = try await Task.detached { try CredentialKeychain.load() }.value
             if let stored { credentials = stored }

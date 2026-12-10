@@ -50,6 +50,7 @@ enum SigningRunner {
             throw SigningFailure(message: "The selected IPA is not a ZIP archive.")
         }
 
+        cleanStaleScratch(in: files.temporaryDirectory)
         let scratch = try temporaryDirectory(in: files.temporaryDirectory)
         defer { try? files.removeItem(at: scratch) }
         let certificateURL = scratch.appendingPathComponent("certificate.p12")
@@ -61,7 +62,9 @@ enum SigningRunner {
         }
 
         // Keep the staged archive on the destination volume for an atomic rename.
-        let staging = try temporaryDirectory(in: request.output.deletingLastPathComponent())
+        let destination = request.output.deletingLastPathComponent()
+        cleanStaleScratch(in: destination)
+        let staging = try temporaryDirectory(in: destination)
         defer { try? files.removeItem(at: staging) }
         let archive = staging.appendingPathComponent("signed.ipa")
         let replacing = files.fileExists(atPath: request.output.path)
@@ -156,6 +159,24 @@ enum SigningRunner {
         guard let leftID = try? left.resourceValues(forKeys: keys).fileResourceIdentifier as? NSObject,
               let rightID = try? right.resourceValues(forKeys: keys).fileResourceIdentifier as? NSObject else { return false }
         return leftID == rightID
+    }
+
+    /// A run killed mid-signing (force-quit, crash) cannot execute its defer
+    /// cleanup, leaving the extracted IPA in a .wet-sign-* folder. Sweep
+    /// leftovers older than a day before a new run; the age bound keeps a
+    /// concurrent signing instance's folder safe.
+    private static func cleanStaleScratch(in parent: URL) {
+        let files = FileManager.default
+        let cutoff = Date().addingTimeInterval(-24 * 60 * 60)
+        guard let entries = try? files.contentsOfDirectory(at: parent,
+            includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey]) else { return }
+        for entry in entries where entry.lastPathComponent.hasPrefix(".wet-sign-") {
+            guard let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey]),
+                  values.isDirectory == true,
+                  let modified = values.contentModificationDate,
+                  modified < cutoff else { continue }
+            try? files.removeItem(at: entry)
+        }
     }
 
     private static func temporaryDirectory(in parent: URL) throws -> URL {

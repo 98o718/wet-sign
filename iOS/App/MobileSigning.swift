@@ -49,6 +49,57 @@ enum MobileSigning {
         return folder
     }
 
+    /// Removes leftovers from a previous process; call once at launch,
+    /// before any import or signing starts. Imported IPA copies live in
+    /// WetSign-* folders in tmp and were only deleted when replaced within
+    /// the same session, so copies from earlier launches accumulated
+    /// without bound (each launch lost the in-memory reference to them).
+    static func cleanupFromPreviousLaunch() {
+        let files = FileManager.default
+        let tmp = files.temporaryDirectory
+        if let entries = try? files.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) {
+            for entry in entries where entry.lastPathComponent.hasPrefix("WetSign-") {
+                try? files.removeItem(at: entry)
+            }
+        }
+        migrateLegacySignedFiles()
+    }
+
+    /// Earlier versions stored every signed IPA in Signed/<UUID>/<name>,
+    /// so re-signing the same IPA left one full copy per run in Documents.
+    /// Collapse those into Signed/<name>, keeping the newest copy per name.
+    private static func migrateLegacySignedFiles() {
+        let files = FileManager.default
+        guard let documents = files.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let signed = documents.appendingPathComponent("Signed", isDirectory: true)
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .contentModificationDateKey]
+        guard let entries = try? files.contentsOfDirectory(at: signed, includingPropertiesForKeys: keys) else { return }
+        var legacy: [(name: String, url: URL, modified: Date)] = []
+        var folders: [URL] = []
+        for entry in entries
+        where (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            && UUID(uuidString: entry.lastPathComponent) != nil {
+            folders.append(entry)
+            guard let inside = try? files.contentsOfDirectory(at: entry, includingPropertiesForKeys: keys) else { continue }
+            for file in inside where (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                legacy.append((file.lastPathComponent, file, modified))
+            }
+        }
+        for file in legacy.sorted(by: { $0.modified > $1.modified }) {
+            let destination = signed.appendingPathComponent(file.name)
+            if files.fileExists(atPath: destination.path) {
+                try? files.removeItem(at: file.url)
+            } else {
+                try? files.moveItem(at: file.url, to: destination)
+            }
+        }
+        for folder in folders
+        where (try? files.contentsOfDirectory(atPath: folder.path).isEmpty) == true {
+            try? files.removeItem(at: folder)
+        }
+    }
+
     static func importIPA(_ source: URL) throws -> MobileIPA {
         let files = FileManager.default
         let directory = try temporaryFolder()
@@ -116,16 +167,18 @@ enum MobileSigning {
         guard signed.bundleID == (override?.value ?? ipa.bundleID) else {
             throw MobileFailure(message: "The signed archive has an unexpected Bundle ID.")
         }
+        // One file per signed name in Signed/: re-signing the same IPA
+        // replaces the previous copy instead of leaving another behind.
         let documents = try files.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         let directory = documents.appendingPathComponent("Signed", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
         let output = directory.appendingPathComponent(name)
         do {
+            if files.fileExists(atPath: output.path) { try files.removeItem(at: output) }
             try files.moveItem(at: temporary, to: output)
             return try MobileIPA(url: output)
         } catch {
-            try? files.removeItem(at: directory)
+            try? files.removeItem(at: output)
             throw error
         }
     }
