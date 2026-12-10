@@ -41,7 +41,7 @@
     }; name = Debug; };
     6C7EFF6369083C8E1F2B1994 = { isa = XCBuildConfiguration; buildSettings = {
         ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-        CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 15; MARKETING_VERSION = 2.0.7;
+        CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 16; MARKETING_VERSION = 2.0.8;
         GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Info.plist;
         LIBRARY_SEARCH_PATHS = ("$(inherited)", "$(DERIVED_FILE_DIR)/WetSignNative",);
         OTHER_LDFLAGS = ("$(inherited)", "-lWetSignNative", "-lc++",);
@@ -57,7 +57,7 @@
     }; name = Release; };
     DD75E2CB1C510A828AC72D96 = { isa = XCBuildConfiguration; buildSettings = {
         ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-        CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 15; MARKETING_VERSION = 2.0.7;
+        CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 16; MARKETING_VERSION = 2.0.8;
         GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Info.plist;
         LIBRARY_SEARCH_PATHS = ("$(inherited)", "$(DERIVED_FILE_DIR)/WetSignNative",);
         OTHER_LDFLAGS = ("$(inherited)", "-lWetSignNative", "-lc++",);
