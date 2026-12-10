@@ -128,7 +128,7 @@ private struct SignScreen: View {
         .background(SigningTheme.canvas.ignoresSafeArea())
         .tint(SigningTheme.ink)
         .task { await model.load() }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .overlay(alignment: .bottom) {
             if let toast = model.toast {
                 GlassToastView(toast: toast) { model.dismissToast() }
             }
@@ -666,7 +666,7 @@ private struct LibraryScreen: View {
                         Text("")
                     }
                 }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
+                .overlay(alignment: .bottom) {
                     toastView
                 }
                 .animation(.easeOut(duration: 0.25), value: library.toast?.id)
