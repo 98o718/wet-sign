@@ -38,6 +38,20 @@ private enum SignSheet: Identifiable {
     var id: Self { self }
 }
 
+/// The one Install button used by Library and Apps rows.
+private struct InstallButton: View {
+    var accessibilityText: String?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text("Install")
+        }
+        .buttonStyle(SigningButtonStyle())
+        .accessibilityLabel(accessibilityText ?? "Install")
+    }
+}
+
 /// Glass snackbar matching the desktop plaque: tinted glass bar, icon
 /// tile on the left, dismiss tile on the right.
 private struct GlassToastView: View {
@@ -772,11 +786,8 @@ private struct LibraryScreen: View {
                 Button("Cancel") { cancelUpload(for: item) }
                     .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
             } else {
-                Button { install(item) } label: {
-                    Text("Install")
-                }
-                .buttonStyle(SigningButtonStyle())
-                .disabled(model.locked)
+                InstallButton { install(item) }
+                    .disabled(model.locked)
             }
         }
         if let progress {
@@ -1129,17 +1140,7 @@ private struct AppsScreen: View {
                     .textSelection(.enabled)
             }
             Spacer(minLength: 6)
-            Button { apps.install(app) } label: {
-                Text("Install")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(SigningTheme.ink)
-                    .padding(.horizontal, 14)
-                    .frame(height: 30)
-                    .background(SigningTheme.tint, in: Capsule())
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Install \(app.name)")
+            InstallButton(accessibilityText: "Install \(app.name)") { apps.install(app) }
         }
         .padding(.vertical, 6)
         .contentShape(Rectangle())
