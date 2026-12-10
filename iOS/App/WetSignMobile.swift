@@ -632,26 +632,30 @@ private struct LibraryScreen: View {
         } else if library.items.isEmpty {
             emptyState
         } else {
-            VStack(alignment: .leading, spacing: 8) {
-                List {
-                    ForEach(sections, id: \.title) { section in
-                        Section {
-                            ForEach(section.items) { item in
-                                row(item)
-                            }
-                        } header: {
-                            Text(section.title)
+            List {
+                ForEach(sections, id: \.title) { section in
+                    Section {
+                        ForEach(section.items) { item in
+                            row(item)
                         }
+                    } header: {
+                        Text(section.title)
                     }
                 }
-                .listStyle(.insetGrouped)
-                .scrollContentBackground(.hidden)
-                Text("\(library.items.count) on this device · \(ByteCountFormatter.string(fromByteCount: library.totalSize, countStyle: .file))")
-                    .font(.footnote)
-                    .foregroundStyle(SigningTheme.muted)
-                    .padding(.horizontal, 20)
+                Section {} footer: {
+                    Text(summaryText)
+                }
             }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
         }
+    }
+
+    private var summaryText: String {
+        let size = ByteCountFormatter.string(fromByteCount: library.totalSize, countStyle: .file)
+        return library.items.count == 1
+            ? "1 signed IPA · \(size) total"
+            : "\(library.items.count) signed IPAs · \(size) total"
     }
 
     /// Items grouped by calendar day, newest day first.
