@@ -518,8 +518,18 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var items: [StoredSignedIPA] = []
     @Published private(set) var loading = false
     @Published private(set) var removeError: String?
+    @Published private(set) var publishing: StoredSignedIPA?
+    @Published private(set) var publishProgress: Double = 0
+    @Published private(set) var publishError: String?
+    @Published private(set) var publishStatus: String?
+
+    private var publishTask: Task<Void, Never>?
+    private var publishLinkID: String?
 
     var totalSize: Int64 { items.reduce(0) { $0 + $1.size } }
+    var canPublish: Bool {
+        LinkServerSettings.serverURL != nil && !(LinkServerSettings.uploadToken ?? "").isEmpty
+    }
 
     func load() async {
         loading = true
@@ -536,5 +546,70 @@ final class LibraryModel: ObservableObject {
         } catch {
             removeError = "Could not delete \(item.name). \(error.localizedDescription)"
         }
+    }
+
+    func publish(_ item: StoredSignedIPA) {
+        guard publishing == nil, let base = LinkServerSettings.serverURL,
+              let token = LinkServerSettings.uploadToken, !token.isEmpty else { return }
+        guard let bundleID = item.bundleID, !bundleID.isEmpty else {
+            publishError = "Could not read app information from \(item.url.lastPathComponent)."
+            publishStatus = nil
+            return
+        }
+        publishing = item
+        publishProgress = 0
+        publishError = nil
+        publishStatus = nil
+        publishLinkID = nil
+        let client = LinkServerClient(base: base, token: token)
+        let metadata = AppMetadata(bundleID: bundleID, name: item.name, version: item.version ?? "1")
+        let started = Date()
+        publishTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let url = try await client.upload(
+                    file: item.url, metadata: metadata, permanent: true,
+                    linkID: { link in
+                        Task { @MainActor in self.publishLinkID = link }
+                    },
+                    progress: { fraction in
+                        Task { @MainActor in self.publishProgress = max(self.publishProgress, fraction) }
+                    }
+                )
+                if let icon = item.icon {
+                    try? await client.uploadIcon(id: url.lastPathComponent, data: icon)
+                }
+                guard !Task.isCancelled else { return }
+                self.publishProgress = 1
+                let elapsed = Date().timeIntervalSince(started)
+                if elapsed < 0.6 { try? await Task.sleep(for: .seconds(0.6 - elapsed)) }
+                guard !Task.isCancelled else { return }
+                self.publishing = nil
+                self.publishTask = nil
+                self.publishLinkID = nil
+                self.publishStatus = "Added to Apps. Open the Apps tab to see it."
+            } catch is CancellationError {
+                // cancelPublish() already reset the state.
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.publishError = (error as? LinkServerError)?.message ?? error.localizedDescription
+                self.publishing = nil
+                self.publishTask = nil
+                self.publishLinkID = nil
+            }
+        }
+    }
+
+    func cancelPublish() {
+        publishTask?.cancel()
+        publishTask = nil
+        if let id = publishLinkID, let base = LinkServerSettings.serverURL,
+           let token = LinkServerSettings.uploadToken {
+            let client = LinkServerClient(base: base, token: token)
+            Task.detached { try? await client.delete(id: id) }
+        }
+        publishLinkID = nil
+        publishing = nil
+        publishProgress = 0
     }
 }

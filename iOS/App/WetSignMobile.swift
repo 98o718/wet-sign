@@ -578,8 +578,52 @@ private struct LibraryScreen: View {
                 SigningNotice(message: error, isError: true)
                     .padding(.horizontal, 20)
             }
+            if let error = library.publishError {
+                SigningNotice(message: error, isError: true)
+                    .padding(.horizontal, 20)
+            }
+            if let status = library.publishStatus {
+                SigningNotice(message: status)
+                    .padding(.horizontal, 20)
+            }
+            if let publishing = library.publishing {
+                publishCard(publishing)
+            }
             listOrEmpty
         }
+    }
+
+    private func publishCard(_ item: StoredSignedIPA) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                SigningGlyph(symbol: "plus.app", fill: SigningTheme.surface)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Adding to Apps… \(Int(library.publishProgress * 100))%")
+                        .font(.subheadline.weight(.semibold))
+                    Text(item.name)
+                        .font(.footnote)
+                        .foregroundStyle(SigningTheme.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Button("Cancel") { library.cancelPublish() }
+                    .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
+            }
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(SigningTheme.line)
+                    Capsule().fill(SigningTheme.tint)
+                        .frame(width: max(self.library.publishProgress * geometry.size.width, 7))
+                }
+            }
+            .frame(height: 7)
+            .animation(.easeOut(duration: 0.25), value: library.publishProgress)
+            .accessibilityLabel("Upload progress")
+            .accessibilityValue("\(Int(library.publishProgress * 100)) percent")
+        }
+        .padding(16)
+        .signingSurface()
+        .padding(.horizontal, 20)
     }
 
     @ViewBuilder private var listOrEmpty: some View {
@@ -588,20 +632,39 @@ private struct LibraryScreen: View {
         } else if library.items.isEmpty {
             emptyState
         } else {
-            List {
-                Section {
-                    ForEach(library.items) { item in
-                        row(item)
+            VStack(alignment: .leading, spacing: 8) {
+                List {
+                    ForEach(sections, id: \.title) { section in
+                        Section {
+                            ForEach(section.items) { item in
+                                row(item)
+                            }
+                        } header: {
+                            Text(section.title)
+                        }
                     }
-                } header: {
-                    Text("Signed IPAs")
-                } footer: {
-                    Text("\(library.items.count) on this device · \(ByteCountFormatter.string(fromByteCount: library.totalSize, countStyle: .file)). Swipe a row to delete a file you no longer need.")
                 }
+                .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
+                Text("\(library.items.count) on this device · \(ByteCountFormatter.string(fromByteCount: library.totalSize, countStyle: .file))")
+                    .font(.footnote)
+                    .foregroundStyle(SigningTheme.muted)
+                    .padding(.horizontal, 20)
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
         }
+    }
+
+    /// Items grouped by calendar day, newest day first.
+    private var sections: [(title: String, items: [StoredSignedIPA])] {
+        let grouped = Dictionary(grouping: library.items) {
+            $0.modified.map { Calendar.current.startOfDay(for: $0) }
+        }
+        return grouped.keys
+            .sorted { ($0 ?? .distantPast) > ($1 ?? .distantPast) }
+            .map { day in
+                (title: day?.formatted(date: .complete, time: .omitted) ?? "Unknown date",
+                 items: grouped[day] ?? [])
+            }
     }
 
     private func row(_ item: StoredSignedIPA) -> some View {
@@ -641,6 +704,12 @@ private struct LibraryScreen: View {
             Button { install(item) } label: {
                 Label("Install", systemImage: "arrow.down.to.line")
             }
+            if library.canPublish {
+                Button { library.publish(item) } label: {
+                    Label("Add to Apps", systemImage: "plus.app")
+                }
+                .disabled(library.publishing != nil)
+            }
             ShareLink(item: item.url, preview: SharePreview(item.url.lastPathComponent)) {
                 Label("Share IPA", systemImage: "square.and.arrow.up")
             }
@@ -655,11 +724,6 @@ private struct LibraryScreen: View {
                 Label("Delete", systemImage: "trash")
             }
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive) { deleting = item } label: {
-                Label("Delete", systemImage: "trash")
-            }
-        }
         .disabled(model.locked)
     }
 
@@ -667,9 +731,6 @@ private struct LibraryScreen: View {
         var parts: [String] = []
         if let version = item.version { parts.append(version) }
         parts.append(ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file))
-        if let modified = item.modified {
-            parts.append(modified.formatted(date: .abbreviated, time: .omitted))
-        }
         return parts.joined(separator: " · ")
     }
 
@@ -685,7 +746,7 @@ private struct LibraryScreen: View {
             Text("No signed apps yet")
                 .font(.headline)
                 .foregroundStyle(SigningTheme.muted)
-            Text("Signed IPAs are stored here on this device. Swipe to delete files you no longer need.")
+            Text("Signed IPAs are stored here on this device. Long-press a file to install, share, or delete it.")
                 .font(.footnote)
                 .foregroundStyle(SigningTheme.muted)
                 .multilineTextAlignment(.center)
