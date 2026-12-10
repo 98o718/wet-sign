@@ -796,37 +796,56 @@ private struct LibraryScreen: View {
                         .textSelection(.enabled)
                 }
                 Spacer(minLength: 8)
-                Button(role: .destructive) { library.stopShareLink() } label: {
-                    Image(systemName: "xmark")
-                        .font(.footnote.weight(.semibold))
-                }
-                .accessibilityLabel("Stop install link")
             }
-            HStack(spacing: 10) {
-                Button { copyLink(liveLink.url) } label: {
-                    Label(copiedLink ? "Copied" : "Copy", systemImage: copiedLink ? "checkmark" : "doc.on.doc")
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .padding(.horizontal, 14)
-                        .frame(height: 36)
-                        .background(SigningTheme.tint, in: Capsule())
-                        .contentShape(Rectangle())
+            // Glass buttons like elsewhere in the app. Short titles and
+            // HStack content keep them on one line; ViewThatFits stacks
+            // them when they genuinely do not fit.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    copyLinkButton(liveLink.url)
+                    sendLinkButton(liveLink.url)
+                    Spacer(minLength: 0)
+                    stopLinkButton()
                 }
-                .buttonStyle(.plain)
-                ShareLink(item: liveLink.url) {
-                    Label("Send Link", systemImage: "square.and.arrow.up")
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .padding(.horizontal, 14)
-                        .frame(height: 36)
-                        .background(SigningTheme.tint, in: Capsule())
-                        .contentShape(Rectangle())
+                VStack(alignment: .leading, spacing: 10) {
+                    copyLinkButton(liveLink.url)
+                    sendLinkButton(liveLink.url)
+                    stopLinkButton()
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(12)
         .signingSurface(fill: SigningTheme.successFill)
+    }
+
+    private func copyLinkButton(_ url: URL) -> some View {
+        Button { copyLink(url) } label: {
+            HStack(spacing: 7) {
+                Image(systemName: copiedLink ? "checkmark" : "doc.on.doc")
+                Text(copiedLink ? "Copied" : "Copy").lineLimit(1)
+            }
+        }
+        .buttonStyle(SigningButtonStyle())
+    }
+
+    private func sendLinkButton(_ url: URL) -> some View {
+        ShareLink(item: url) {
+            HStack(spacing: 7) {
+                Image(systemName: "square.and.arrow.up")
+                Text("Send").lineLimit(1)
+            }
+        }
+        .buttonStyle(SigningButtonStyle())
+    }
+
+    private func stopLinkButton() -> some View {
+        Button(role: .destructive) { library.stopShareLink() } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "stop.fill")
+                Text("Stop").lineLimit(1)
+            }
+        }
+        .buttonStyle(SigningButtonStyle(appearance: .quiet, destructive: true))
     }
 
     private func copyLink(_ url: URL) {
