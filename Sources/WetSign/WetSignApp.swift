@@ -650,6 +650,8 @@ private struct SignerView: View {
     @State private var keychainBusy = true
     @State private var keychainFailure: String?
     @State private var confirmingForget = false
+    @State private var managingProfiles = false
+    @State private var profileFailure: String?
     @State private var signing = false
     @State private var choosingFile = false
     @State private var dropTarget = false
@@ -692,6 +694,7 @@ private struct SignerView: View {
             linkShare.stop()
             appsPublish.cancel()
         }
+        .sheet(isPresented: $managingProfiles) { profileManager }
         .alert("Remove saved signing credentials?", isPresented: $confirmingForget) {
             Button("Remove", role: .destructive, action: forgetCredentials)
             Button("Cancel", role: .cancel) {}
@@ -748,7 +751,7 @@ private struct SignerView: View {
             VStack(spacing: 0) {
                 fileRow(.certificate, file: credentials.certificate, symbol: "key")
                 rule.padding(.leading, 46)
-                fileRow(.profile, file: credentials.profile, symbol: "checkmark.shield")
+                profilesRow
             }
             .disabled(signing || keychainBusy)
             passwordField
@@ -763,6 +766,124 @@ private struct SignerView: View {
         .padding(18)
         .frame(minHeight: 300, alignment: .topLeading)
         .signingSurface()
+    }
+
+    private var selectedProfile: CredentialFile? {
+        guard ipa != nil, !readingBundleID,
+              let resolution = try? BundleID.signingResolution(entered: bundleIDText, original: originalBundleID, prefix: prefix),
+              let identifier = resolution.override?.value ?? originalBundleID else { return nil }
+        return try? credentials.profile(for: identifier)
+    }
+
+    private var profileSelectionText: String {
+        if ipa == nil { return "Select an IPA to choose a profile" }
+        if readingBundleID { return "Reading Bundle ID…" }
+        if let profile = selectedProfile { return "Selected: \(profile.name)" }
+        if credentials.profiles.isEmpty { return "Add a provisioning profile" }
+        if (try? BundleID.signingResolution(entered: bundleIDText, original: originalBundleID, prefix: prefix)) == nil {
+            return "Check the Bundle ID and prefix"
+        }
+        if originalBundleID == nil && bundleIDText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Enter a Bundle ID to choose a profile"
+        }
+        return "No matching valid profile"
+    }
+
+    private var profilesRow: some View {
+        HStack(spacing: 10) {
+            SigningGlyph(symbol: "checkmark.shield", size: 36)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Provisioning profiles · \(credentials.profiles.count)")
+                    .font(.subheadline.weight(.semibold))
+                Text(profileSelectionText)
+                    .font(.footnote)
+                    .foregroundStyle(ipa != nil && !readingBundleID && selectedProfile == nil && !credentials.profiles.isEmpty
+                                     ? SigningTheme.error : SigningTheme.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            Button("Manage…") { profileFailure = nil; managingProfiles = true }
+                .macSigningButton()
+                .accessibilityLabel("Manage provisioning profiles")
+        }
+        .frame(minHeight: 51)
+        .help(profileSelectionText)
+    }
+
+    private var profileManager: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Provisioning profiles")
+                        .font(.system(.title3, design: .serif, weight: .semibold))
+                    Text("Wet Sign selects a profile for the final Bundle ID.")
+                        .font(.footnote)
+                        .foregroundStyle(SigningTheme.muted)
+                }
+                Spacer()
+                Button("Add…") { chooseFile(.profile) }
+                    .macSigningButton()
+            }
+            if let profileFailure {
+                SigningNotice(message: profileFailure, isError: true)
+            }
+            if credentials.profiles.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "checkmark.shield")
+                        .font(.title2)
+                        .foregroundStyle(SigningTheme.muted)
+                    Text("No profiles added")
+                        .font(.subheadline.weight(.semibold))
+                    Text("Add a .mobileprovision file to get started.")
+                        .font(.footnote)
+                        .foregroundStyle(SigningTheme.muted)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(credentials.profiles, id: \.contents) { profile in
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(profile.name)
+                                        .font(.subheadline.weight(.medium))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    if profile == selectedProfile {
+                                        Text("Selected for this IPA")
+                                            .font(.footnote)
+                                            .foregroundStyle(SigningTheme.success)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                                Button("Remove") { credentials.profiles.removeAll { $0.contents == profile.contents } }
+                                    .macSigningButton()
+                                    .accessibilityLabel("Remove \(profile.name)")
+                            }
+                            .padding(.vertical, 9)
+                            rule
+                        }
+                    }
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
+            }
+            HStack {
+                Text("Changes are saved to Keychain when you save or sign.")
+                    .font(.footnote)
+                    .foregroundStyle(SigningTheme.muted)
+                Spacer()
+                Button("Done") { managingProfiles = false }
+                    .macSigningButton()
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 480, height: 340)
+        .foregroundStyle(SigningTheme.text)
+        .tint(SigningTheme.ink)
+        .background(MacWorkspaceBackground())
     }
 
     private func panelTitle(_ title: String) -> some View {
@@ -886,7 +1007,7 @@ private struct SignerView: View {
             if savedCredentials != credentials {
                 Button("Save to Keychain", action: saveCredentials)
                     .macSigningButton(appearance: .quiet)
-                    .disabled(!credentials.isComplete)
+                    .disabled(!credentials.isComplete && savedCredentials == nil)
             }
         }
         .frame(minHeight: 32)
@@ -910,9 +1031,9 @@ private struct SignerView: View {
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 0)
-            Button(file == nil ? "Browse…" : "Replace…") { chooseFile(kind) }
+            Button(kind == .profile ? "Add…" : (file == nil ? "Browse…" : "Replace…")) { chooseFile(kind) }
                 .macSigningButton()
-                .accessibilityLabel("\(file == nil ? "Choose" : "Replace") \(kind.title.lowercased())")
+                .accessibilityLabel("\(kind == .profile ? "Add" : (file == nil ? "Choose" : "Replace")) \(kind.title.lowercased())")
         }
         .frame(minHeight: 51)
         .help(file?.name ?? kind.formats)
@@ -1270,7 +1391,7 @@ private struct SignerView: View {
     }
 
     private func saveCredentials() {
-        guard !keychainBusy, !signing, credentials.isComplete else { return }
+        guard !keychainBusy, !signing, credentials.isComplete || savedCredentials != nil else { return }
         let snapshot = credentials
         keychainBusy = true
         Task {
@@ -1321,9 +1442,11 @@ private struct SignerView: View {
     private func select(_ url: URL, as kind: FileKind) {
         guard !signing else { return }
         failure = nil
+        if kind == .profile { profileFailure = nil }
         guard url.isFileURL, kind.extensions.contains(url.pathExtension.lowercased()),
               (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
-            failure = "Choose a \(kind.formats) file."
+            let message = "Choose a \(kind.formats) file."
+            if kind == .profile && managingProfiles { profileFailure = message } else { failure = message }
             return
         }
         switch kind {
@@ -1339,7 +1462,8 @@ private struct SignerView: View {
             }
         case .certificate, .profile:
             guard let contents = try? Data(contentsOf: url), !contents.isEmpty else {
-                failure = "Could not read \(url.lastPathComponent)."
+                let message = "Could not read \(url.lastPathComponent)."
+                if kind == .profile && managingProfiles { profileFailure = message } else { failure = message }
                 return
             }
             let file = CredentialFile(name: url.lastPathComponent, contents: contents)
@@ -1347,7 +1471,9 @@ private struct SignerView: View {
                 if credentials.certificate?.contents != contents { credentials.password = "" }
                 credentials.certificate = file
             } else {
-                credentials.profile = file
+                do { try credentials.addProfile(file) } catch {
+                    if managingProfiles { profileFailure = error.localizedDescription } else { failure = error.localizedDescription }
+                }
             }
         }
     }
@@ -1391,7 +1517,7 @@ private struct SignerView: View {
         panel.nameFieldStringValue = ipa.deletingPathExtension().lastPathComponent + "-signed.ipa"
         guard panel.runModal() == .OK, let output = panel.url else { return }
 
-        let request = SigningRequest(engine: engine, ipa: ipa, credentials: credentials, bundleID: bundleID, output: output)
+        let request = SigningRequest(engine: engine, ipa: ipa, credentials: credentials, bundleID: bundleID, originalBundleID: originalBundleID, output: output)
         failure = nil
         signedFile = nil
         linkShare.stop()

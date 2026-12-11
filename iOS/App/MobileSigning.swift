@@ -181,11 +181,12 @@ enum MobileSigning {
     }
 
     static func sign(_ ipa: MobileIPA, credentials: SigningCredentials, bundleID: String, prefix: String = "") throws -> MobileIPA {
-        guard let certificate = credentials.certificate, let profile = credentials.profile else {
+        guard let certificate = credentials.certificate else {
             throw MobileFailure(message: "Choose a certificate and provisioning profile first.")
         }
         guard !credentials.password.utf8.contains(0) else { throw MobileFailure(message: "Invalid certificate password.") }
         let override = try BundleID.signingOverride(entered: bundleID, original: ipa.bundleID, prefix: prefix)
+        let profile = try credentials.profile(for: override?.value ?? ipa.bundleID)
         let replacement = override?.value ?? ""
         let files = FileManager.default
         let work = try temporaryFolder()

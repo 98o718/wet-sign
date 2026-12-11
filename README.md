@@ -5,7 +5,7 @@ For the iPhone and iPad version, see [Wet Sign for iOS](iOS/README.md).
 Wet Sign signs IPA files on your Mac using your certificate. `Wet Sign.app` includes the [zsign](https://github.com/zhlynn/zsign) engine and its dependencies. The app requires macOS 13 or later.
 
 1. Drag an IPA file into the window or select it using the file picker.
-2. Select a `.p12` or `.pfx` file containing the private key and a `.mobileprovision` file that matches the certificate and the app's bundle ID.
+2. Select a `.p12` or `.pfx` file containing the private key and add one or more `.mobileprovision` files matching the certificate. Wet Sign selects an unexpired profile for the final bundle ID, preferring an exact match over a wildcard.
 3. Wet Sign fills in the **Bundle ID** from the IPA. If you clear the field, Wet Sign uses the original ID. Click **Settings** in the main window to set a **Bundle ID Prefix**. Wet Sign adds the prefix before signing if the ID doesn't already begin with it. The provisioning profile must cover the final bundle ID.
 4. Enter the password if your certificate requires one, click **Sign & Save…**, and choose where to save the signed IPA.
 5. The signed IPA appears in the green plaque at the bottom of the window: **Show in Finder**, the AirDrop icon, the **Share Link** icon, the **Add to Apps** icon, and a dismiss button. You can also drag the signed IPA into another app or folder.
@@ -17,7 +17,7 @@ Settings can be moved between devices as a base64 configuration profile (**Setti
 
 The default output filename is `<name>-signed.ipa`.
 
-Wet Sign saves copies of the certificate and provisioning profile, along with the password, in Keychain after a successful signing operation or when you click **Save to Keychain**. It loads the saved credentials automatically the next time you open the app. Click **Forget…** to remove the saved entry. During signing, Wet Sign stores the credential files in a private temporary directory and passes the password to zsign through standard input.
+Wet Sign saves copies of the certificate and provisioning profiles, along with the password, in Keychain after a successful signing operation or when you click **Save to Keychain**. It loads the saved credentials automatically the next time you open the app. Click **Forget…** to remove the saved entry. During signing, Wet Sign stores the credential files in a private temporary directory and passes the password to zsign through standard input.
 
 ## Build
 

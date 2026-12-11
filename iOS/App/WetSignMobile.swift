@@ -41,7 +41,7 @@ private struct RootTabs: View {
 }
 
 private enum SignSheet: Identifiable {
-    case ipa, settings
+    case ipa, settings, profiles
     var id: Self { self }
 }
 
@@ -168,6 +168,8 @@ private struct SignScreen: View {
                 SigningFilePicker { url in Task { await model.importIPA(url) } }
             case .settings:
                 SigningSettings(model: model).tint(SigningTheme.ink)
+            case .profiles:
+                ProvisioningProfilesView(model: model).tint(SigningTheme.ink)
             }
         }
         .navigationTitle("Sign")
@@ -345,7 +347,7 @@ private struct SignScreen: View {
             }
             VStack(alignment: .leading, spacing: 7) {
                 credentialStatus("Certificate", file: model.credentials.certificate)
-                credentialStatus("Provisioning profile", file: model.credentials.profile)
+                profilesStatus
             }
             // In the stretched wide panel, pin the button to the bottom
             // instead of leaving empty space below it.
@@ -369,6 +371,50 @@ private struct SignScreen: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(16)
         .signingSurface()
+    }
+
+    private var profilesStatus: some View {
+        let selected = selectedProvisioningProfile(model: model, prefix: prefix)
+        let detail: String = {
+            guard model.ipa != nil else { return "Select an IPA to choose a profile" }
+            if let selected { return "Selected: \(selected.name)" }
+            if model.credentials.profiles.isEmpty { return "Add a provisioning profile" }
+            if (try? BundleID.signingResolution(entered: model.bundleID, original: model.ipa?.bundleID, prefix: prefix)) == nil {
+                return "Check the Bundle ID and prefix"
+            }
+            return "No matching valid profile"
+        }()
+        return Button {
+            editingIdentifier = false
+            sheet = .profiles
+        } label: {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: model.credentials.profiles.isEmpty ? "circle.dashed" : "checkmark.circle.fill")
+                    .foregroundStyle(model.credentials.profiles.isEmpty ? SigningTheme.muted : SigningTheme.success)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Provisioning profiles · \(model.credentials.profiles.count)")
+                        .foregroundStyle(SigningTheme.text)
+                    Text(detail)
+                        .foregroundStyle(model.ipa != nil && selected == nil && !model.credentials.profiles.isEmpty
+                                         ? SigningTheme.error : SigningTheme.muted)
+                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 4)
+                Text("Manage")
+                    .foregroundStyle(SigningTheme.ink)
+                Image(systemName: "chevron.right")
+                    .foregroundStyle(SigningTheme.muted)
+                    .accessibilityHidden(true)
+            }
+            .font(.footnote)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.locked)
+        .accessibilityHint("Manage provisioning profiles")
     }
 
     private func credentialStatus(_ title: String, file: CredentialFile?) -> some View {
@@ -1360,6 +1406,7 @@ private struct SigningSettings: View {
     @AppStorage(BundleID.prefixPreferenceKey) private var prefix = ""
     @State private var selection: CredentialSelection?
     @State private var removeCredentials = false
+    @State private var managingProfiles = false
     @State private var serverDraft = ""
     @State private var tokenDraft = ""
     @State private var readDraft = ""
@@ -1410,6 +1457,9 @@ private struct SigningSettings: View {
                 }
             }
         }
+        .sheet(isPresented: $managingProfiles) {
+            ProvisioningProfilesView(model: model).tint(SigningTheme.ink)
+        }
         .sheet(item: $selection) { kind in
             SigningFilePicker { url in
                 Task { await model.importCredential(url, isCertificate: kind == .certificate) }
@@ -1419,14 +1469,27 @@ private struct SigningSettings: View {
             Button("Remove", role: .destructive) { Task { await model.forgetSetup() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The certificate, provisioning profile, and password will be removed from Keychain.")
+            Text("The certificate, provisioning profiles, and password will be removed from Keychain.")
         }
     }
 
     private var credentialsSection: some View {
         Section {
             credentialRow("Certificate", file: model.credentials.certificate, formats: ".p12 or .pfx", kind: .certificate)
-            credentialRow("Provisioning profile", file: model.credentials.profile, formats: ".mobileprovision", kind: .profile)
+            Button { managingProfiles = true } label: {
+                HStack {
+                    Text("Provisioning profiles")
+                    Spacer()
+                    Text("\(model.credentials.profiles.count)")
+                        .foregroundStyle(SigningTheme.muted)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(SigningTheme.muted)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
             LabeledContent("Password") {
                 SecureField("Certificate password", text: $model.credentials.password, prompt: Text("Optional").signingPlaceholder())
                     .textInputAutocapitalization(.never)
@@ -1602,6 +1665,80 @@ private struct SigningSettings: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint(file == nil ? "Choose a file" : "Replace this file")
+    }
+}
+
+@MainActor
+private func selectedProvisioningProfile(model: WetSignModel, prefix: String) -> CredentialFile? {
+    guard let ipa = model.ipa,
+          let resolution = try? BundleID.signingResolution(entered: model.bundleID, original: ipa.bundleID, prefix: prefix) else { return nil }
+    return try? model.credentials.profile(for: resolution.override?.value ?? ipa.bundleID)
+}
+
+private struct ProvisioningProfilesView: View {
+    @ObservedObject var model: WetSignModel
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(BundleID.prefixPreferenceKey) private var prefix = ""
+    @State private var choosingProfile = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let error = model.keychainStatus {
+                    Section {
+                        Label(error, systemImage: "exclamationmark.circle.fill")
+                            .foregroundStyle(SigningTheme.error)
+                    }
+                }
+                Section {
+                    Button { choosingProfile = true } label: {
+                        Label("Add provisioning profile", systemImage: "plus.circle")
+                            .frame(minHeight: 44)
+                    }
+                    if model.credentials.profiles.isEmpty {
+                        Text("No profiles added yet.")
+                            .foregroundStyle(SigningTheme.muted)
+                    }
+                    ForEach(model.credentials.profiles, id: \.contents) { profile in
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(profile.name).lineLimit(2).truncationMode(.middle)
+                                if profile == selectedProvisioningProfile(model: model, prefix: prefix) {
+                                    Text("Selected for this IPA")
+                                        .font(.footnote)
+                                        .foregroundStyle(SigningTheme.success)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            Button("Remove", role: .destructive) {
+                                model.credentials.profiles.removeAll { $0.contents == profile.contents }
+                            }
+                            .accessibilityLabel("Remove \(profile.name)")
+                        }
+                        .frame(minHeight: 44)
+                    }
+                } footer: {
+                    Text("Wet Sign chooses a valid profile for the final Bundle ID. Save changes to keep them in Keychain.")
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(SigningTheme.canvas.ignoresSafeArea())
+            .disabled(model.locked)
+            .navigationTitle("Provisioning profiles")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { Task { if await model.saveProfiles() { dismiss() } } }
+                        .disabled(model.locked)
+                }
+            }
+        }
+        .sheet(isPresented: $choosingProfile) {
+            SigningFilePicker { url in Task { await model.importCredential(url, isCertificate: false) } }
+        }
     }
 }
 

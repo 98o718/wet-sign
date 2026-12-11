@@ -113,13 +113,21 @@ final class WetSignModel: ObservableObject {
                 if credentials.certificate?.contents != value.contents { credentials.password = "" }
                 credentials.certificate = value
             } else {
-                credentials.profile = value
+                try credentials.addProfile(value)
             }
         } catch { keychainStatus = error.localizedDescription }
     }
 
     func saveSetup() async -> Bool {
         guard !locked, credentials.isComplete else { return false }
+        busy = "Saving…"
+        defer { busy = nil }
+        await remember(credentials)
+        return keychainStatus == nil
+    }
+
+    func saveProfiles() async -> Bool {
+        guard !locked else { return false }
         busy = "Saving…"
         defer { busy = nil }
         await remember(credentials)

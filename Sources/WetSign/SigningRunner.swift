@@ -6,6 +6,7 @@ struct SigningRequest: Sendable {
     let ipa: URL
     let credentials: SigningCredentials
     let bundleID: BundleID?
+    let originalBundleID: String?
     let output: URL
 }
 
@@ -37,9 +38,13 @@ enum SigningRunner {
         guard !sameFile(ipa, request.output) else {
             throw SigningFailure(message: "Choose a different name for the signed IPA.")
         }
-        guard let certificate = request.credentials.certificate, let profile = request.credentials.profile else {
+        guard let certificate = request.credentials.certificate else {
             throw SigningFailure(message: "Choose a certificate and a provisioning profile.")
         }
+        guard let finalBundleID = request.bundleID?.value ?? request.originalBundleID, !finalBundleID.isEmpty else {
+            throw SigningFailure(message: "Could not read the original Bundle ID. Enter a Bundle ID to choose a provisioning profile.")
+        }
+        let profile = try request.credentials.profile(for: finalBundleID)
         guard isExecutable(request.engine) else {
             throw SigningFailure(message: "The bundled zsign tool is unavailable.")
         }

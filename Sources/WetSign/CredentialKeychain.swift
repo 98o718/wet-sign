@@ -8,10 +8,78 @@ struct CredentialFile: Codable, Equatable, Sendable {
 
 struct SigningCredentials: Codable, Equatable, Sendable {
     var certificate: CredentialFile?
-    var profile: CredentialFile?
+    var profiles: [CredentialFile] = []
     var password = ""
 
-    var isComplete: Bool { certificate != nil && profile != nil }
+    var isComplete: Bool { certificate != nil && !profiles.isEmpty }
+
+    private enum CodingKeys: String, CodingKey { case certificate, profile, profiles, password }
+    init() {}
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        certificate = try values.decodeIfPresent(CredentialFile.self, forKey: .certificate)
+        profiles = try values.decodeIfPresent([CredentialFile].self, forKey: .profiles)
+            ?? values.decodeIfPresent(CredentialFile.self, forKey: .profile).map { [$0] } ?? []
+        password = try values.decodeIfPresent(String.self, forKey: .password) ?? ""
+    }
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encodeIfPresent(certificate, forKey: .certificate)
+        try values.encode(profiles, forKey: .profiles)
+        try values.encode(password, forKey: .password)
+    }
+
+    mutating func addProfile(_ file: CredentialFile) throws {
+        _ = try ProvisioningProfile(file)
+        if !profiles.contains(where: { $0.contents == file.contents }) { profiles.append(file) }
+    }
+
+    func profile(for bundleID: String) throws -> CredentialFile {
+        let matches = profiles.compactMap { file -> (CredentialFile, Int, Date)? in
+            guard let profile = try? ProvisioningProfile(file), profile.expiration > Date(),
+                  let specificity = profile.specificity(for: bundleID) else { return nil }
+            return (file, specificity, profile.expiration)
+        }
+        guard let match = matches.sorted(by: { $0.1 == $1.1 ? $0.2 > $1.2 : $0.1 > $1.1 }).first else {
+            throw ProfileError(message: "No unexpired provisioning profile covers Bundle ID \(bundleID).")
+        }
+        return match.0
+    }
+}
+
+struct ProfileError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+// A mobileprovision is a CMS envelope containing an XML property list.
+private struct ProvisioningProfile {
+    let pattern: String
+    let expiration: Date
+
+    init(_ file: CredentialFile) throws {
+        let data = file.contents
+        guard let start = data.range(of: Data("<?xml".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(from: data.subdata(in: start.lowerBound..<end.upperBound), format: nil) as? [String: Any],
+              let entitlements = plist["Entitlements"] as? [String: Any],
+              let appID = entitlements["application-identifier"] as? String,
+              let prefixes = plist["ApplicationIdentifierPrefix"] as? [String],
+              let prefix = prefixes.first(where: { appID.hasPrefix($0 + ".") }),
+              let expiration = plist["ExpirationDate"] as? Date else {
+            throw ProfileError(message: "Could not read provisioning profile \(file.name).")
+        }
+        pattern = String(appID.dropFirst(prefix.count + 1))
+        self.expiration = expiration
+    }
+
+    func specificity(for bundleID: String) -> Int? {
+        if pattern == bundleID { return Int.max }
+        if pattern == "*" { return 0 }
+        guard pattern.hasSuffix(".*") else { return nil }
+        let prefix = String(pattern.dropLast())
+        return bundleID.hasPrefix(prefix) && bundleID.count > prefix.count ? prefix.count : nil
+    }
 }
 
 enum CredentialKeychain {
