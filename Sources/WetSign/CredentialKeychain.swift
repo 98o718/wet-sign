@@ -34,6 +34,35 @@ struct SigningCredentials: Codable, Equatable, Sendable {
         if !profiles.contains(where: { $0.contents == file.contents }) { profiles.append(file) }
     }
 
+    // Both engines take the main profile first. zsign resolves child IDs
+    // after rewriting Info.plist, so supply candidates for the final namespace.
+    func stageProfiles(for bundleID: String, in directory: URL) throws -> [URL] {
+        let main = try profile(for: bundleID)
+        let root = try ProvisioningProfile(main)
+        let now = Date()
+        let children = profiles.compactMap { file -> (CredentialFile, ProvisioningProfile)? in
+            guard let candidate = try? ProvisioningProfile(file),
+                  candidate.team == root.team, candidate.expiration > now,
+                  candidate.pattern.hasPrefix(bundleID + ".") ||
+                    candidate.specificity(for: bundleID) != nil else { return nil }
+            return (file, candidate)
+        }.sorted { $0.1.expiration > $1.1.expiration }
+
+        var seen = Set([root.pattern])
+        var files = [main]
+        for (file, candidate) in children where seen.insert(candidate.pattern).inserted {
+            files.append(file)
+        }
+        return try files.enumerated().map { index, file in
+            let url = directory.appendingPathComponent("profile-\(index).mobileprovision")
+            guard FileManager.default.createFile(atPath: url.path, contents: file.contents,
+                                                 attributes: [.posixPermissions: 0o600]) else {
+                throw ProfileError(message: "Could not prepare the provisioning profiles.")
+            }
+            return url
+        }
+    }
+
     func profile(for bundleID: String) throws -> CredentialFile {
         let matches = profiles.compactMap { file -> (CredentialFile, Int, Date)? in
             guard let profile = try? ProvisioningProfile(file), profile.expiration > Date(),
@@ -48,12 +77,21 @@ struct SigningCredentials: Codable, Equatable, Sendable {
 }
 
 struct ProfileError: LocalizedError {
+    static func missing(_ id: String) -> Self {
+        Self(message: "Add an unexpired provisioning profile for \(id) from the same team as the app.")
+    }
+
+    static func groups(_ id: String) -> Self {
+        Self(message: "Could not preserve App Groups for \(id). Check that its profile allows every original group.")
+    }
+
     let message: String
     var errorDescription: String? { message }
 }
 
 // A mobileprovision is a CMS envelope containing an XML property list.
 private struct ProvisioningProfile {
+    let team: String
     let pattern: String
     let expiration: Date
 
@@ -69,6 +107,7 @@ private struct ProvisioningProfile {
               let expiration = plist["ExpirationDate"] as? Date else {
             throw ProfileError(message: "Could not read provisioning profile \(file.name).")
         }
+        team = (plist["TeamIdentifier"] as? [String])?.first ?? prefix
         pattern = String(appID.dropFirst(prefix.count + 1))
         self.expiration = expiration
     }

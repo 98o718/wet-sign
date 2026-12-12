@@ -44,7 +44,6 @@ enum SigningRunner {
         guard let finalBundleID = request.bundleID?.value ?? request.originalBundleID, !finalBundleID.isEmpty else {
             throw SigningFailure(message: "Could not read the original Bundle ID. Enter a Bundle ID to choose a provisioning profile.")
         }
-        let profile = try request.credentials.profile(for: finalBundleID)
         guard isExecutable(request.engine) else {
             throw SigningFailure(message: "The bundled zsign tool is unavailable.")
         }
@@ -59,10 +58,9 @@ enum SigningRunner {
         let scratch = try temporaryDirectory(in: files.temporaryDirectory)
         defer { try? files.removeItem(at: scratch) }
         let certificateURL = scratch.appendingPathComponent("certificate.p12")
-        let profileURL = scratch.appendingPathComponent("profile.mobileprovision")
+        let profiles = try request.credentials.stageProfiles(for: finalBundleID, in: scratch)
         let permissions: [FileAttributeKey: Any] = [.posixPermissions: 0o600]
-        guard files.createFile(atPath: certificateURL.path, contents: certificate.contents, attributes: permissions),
-              files.createFile(atPath: profileURL.path, contents: profile.contents, attributes: permissions) else {
+        guard files.createFile(atPath: certificateURL.path, contents: certificate.contents, attributes: permissions) else {
             throw SigningFailure(message: "Could not prepare the signing credentials.")
         }
 
@@ -83,8 +81,9 @@ enum SigningRunner {
             throw SigningFailure(message: "Could not open the password channel for zsign.")
         }
         process.executableURL = request.engine
-        var arguments = ["--password-stdin", "-k", certificateURL.path, "-m", profileURL.path,
+        var arguments = ["--password-stdin", "-k", certificateURL.path,
                          "-t", scratch.path, "-o", archive.path, "-z", "6"]
+        for profile in profiles { arguments += ["-m", profile.path] }
         if let bundleID = request.bundleID {
             arguments += ["-b", bundleID.value]
         }
@@ -141,6 +140,12 @@ enum SigningRunner {
     }
 
     private static func failureMessage(_ log: String, status: Int32) -> String {
+        for marker in ["WetSignMissingProfile: ", "WetSignAppGroups: "] {
+            if let range = log.range(of: marker, options: .backwards),
+               let id = log[range.upperBound...].split(whereSeparator: \.isNewline).first {
+                return (marker == "WetSignMissingProfile: " ? ProfileError.missing(String(id)) : ProfileError.groups(String(id))).message
+            }
+        }
         if log.localizedCaseInsensitiveContains("load p12") {
             return "Could not open the certificate. Check the file and password."
         }

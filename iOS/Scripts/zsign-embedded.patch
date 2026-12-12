@@ -62,23 +62,3 @@
  	if (ZFile::IsFileExists("/usr/bin/csreq")) {
  		string strTempFile;
  		ZUtil::StringFormatV(strTempFile, "/tmp/Requirements_%llu.blob", ZUtil::GetMicroSecond());
---- a/src/bundle.cpp
-+++ b/src/bundle.cpp
-@@ -424,6 +424,17 @@
- 		}
- 	}
- 
-+	// A single wildcard profile can cover executable child bundles too.
-+	if (!m_pSignAssets && strFolder != "/" &&
-+		(ZFile::IsPathSuffix(strBaseFolder, ".app") || ZFile::IsPathSuffix(strBaseFolder, ".appex"))) {
-+		const string& appID = m_pSignAsset->m_strApplicationId;
-+		const size_t dot = appID.find('.');
-+		if (dot == string::npos || appID.empty() || appID.back() != '*') return false;
-+		const string prefix = appID.substr(dot + 1, appID.size() - dot - 2);
-+		if (strBundleId.size() <= prefix.size() || strBundleId.compare(0, prefix.size(), prefix) != 0 ||
-+			!ZFile::WriteFileV(m_pSignAsset->m_strProvData, "%s/embedded.mobileprovision", strBaseFolder.c_str())) return false;
-+	}
-+
- 	ZFile::CreateFolderV("%s/_CodeSignature", strBaseFolder.c_str());
- 	string strCodeResFile = strBaseFolder + "/_CodeSignature/CodeResources";
- 

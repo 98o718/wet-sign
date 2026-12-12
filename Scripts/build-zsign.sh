@@ -22,7 +22,12 @@ mkdir -p "$cache_dir"
 
 download() {
     local url=$1 sha256=$2 path=$3
-    curl --fail --silent --show-error --location --retry 3 "$url" --output "$path"
+    local cached="$repository/.build/wet-ios-engine/$4"
+    if [[ -f "$cached" ]]; then
+        cp "$cached" "$path"
+    else
+        curl --fail --silent --show-error --location --retry 3 "$url" --output "$path"
+    fi
     printf '%s  %s\n' "$sha256" "$path" | shasum -a 256 -c -
 }
 
@@ -42,9 +47,9 @@ if [[ ! -f "$cache" ]]; then
     trap 'rm -rf "$work"; rm -f "$staged_cache"' EXIT
 
     download "https://codeload.github.com/zhlynn/zsign/tar.gz/refs/tags/v$zsign_version" \
-        a18493f399208dde3293efd753642cdda05e0506c3b05270ad6eb893d0a061af "$work/zsign.tar.gz"
+        a18493f399208dde3293efd753642cdda05e0506c3b05270ad6eb893d0a061af "$work/zsign.tar.gz" "zsign-$zsign_version.tar.gz"
     download "https://github.com/openssl/openssl/releases/download/openssl-$openssl_version/openssl-$openssl_version.tar.gz" \
-        50c17baf54cb008f6ce42d50deb4b28050a1aad711636cabd4b241c7e90cc2fd "$work/openssl.tar.gz"
+        50c17baf54cb008f6ce42d50deb4b28050a1aad711636cabd4b241c7e90cc2fd "$work/openssl.tar.gz" "openssl-$openssl_version.tar.gz"
 
     tar -xzf "$work/zsign.tar.gz" -C "$work"
     tar -xzf "$work/openssl.tar.gz" -C "$work"

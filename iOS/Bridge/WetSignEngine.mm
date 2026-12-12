@@ -193,8 +193,9 @@ int32_t wet_sign_read_ipa_icon(const char *ipa, char *icon, size_t capacity) {
     }
 }
 
-int32_t wet_sign_run(const char *ipa, const char *certificate, const char *profile,
-                     const char *password, const char *bundle_id, const char *work, const char *output) {
+int32_t wet_sign_run(const char *ipa, const char *certificate, size_t profile_count,
+                     const char *password, const char *bundle_id, const char *work, const char *output,
+                     char *failed_id, size_t capacity) {
     @autoreleasepool {
         std::lock_guard<std::mutex> lock(signingLock);
         std::string folder, info;
@@ -203,9 +204,13 @@ int32_t wet_sign_run(const char *ipa, const char *certificate, const char *profi
         const char *original = stringValue(plist, @"CFBundleIdentifier").UTF8String;
         if (!original || !original[0]) return 1;
 
-        ZSignAsset asset;
-        if (!asset.Init("", certificate, profile, "", password, false, true, false)) return 2;
-        if (!covers(asset.m_strApplicationId, bundle_id[0] ? bundle_id : original)) return 3;
+        std::list<ZSignAsset> assets;
+        for (size_t i = 0; i < profile_count; ++i) {
+            const auto path = std::string(work) + "/profile-" + std::to_string(i) + ".mobileprovision";
+            assets.emplace_back();
+            if (!assets.back().Init("", certificate, path, "", password, false, true, false)) return 2;
+        }
+        if (assets.empty() || !covers(assets.front().m_strApplicationId, bundle_id[0] ? bundle_id : original)) return 3;
 
         const std::string extraction = std::string(work) + "/Archive";
         if (!Zip::Extract(ipa, extraction.c_str())) return 4;
@@ -213,7 +218,19 @@ int32_t wet_sign_run(const char *ipa, const char *certificate, const char *profi
         if (!validExecutables(app)) return 1;
 
         ZBundle bundle;
-        if (!bundle.SignFolder(&asset, app, bundle_id, "", "", {}, {}, true, false, false)) return 5;
+        if (!bundle.SignFolder(&assets, app, bundle_id, "", "", {}, {}, true, false, false)) {
+            if (!bundle.missingProfile.empty()) {
+                strlcpy(failed_id, bundle.missingProfile.c_str(), capacity);
+                return 7;
+            }
+            for (const auto& asset : assets) {
+                if (!asset.appGroupFailure.empty()) {
+                    strlcpy(failed_id, asset.appGroupFailure.c_str(), capacity);
+                    return 8;
+                }
+            }
+            return 5;
+        }
         return Zip::Archive(extraction, output, 6) ? 0 : 6;
     }
 }

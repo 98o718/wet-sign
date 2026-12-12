@@ -186,16 +186,14 @@ enum MobileSigning {
         }
         guard !credentials.password.utf8.contains(0) else { throw MobileFailure(message: "Invalid certificate password.") }
         let override = try BundleID.signingOverride(entered: bundleID, original: ipa.bundleID, prefix: prefix)
-        let profile = try credentials.profile(for: override?.value ?? ipa.bundleID)
         let replacement = override?.value ?? ""
         let files = FileManager.default
         let work = try temporaryFolder()
         defer { try? files.removeItem(at: work) }
         let cert = work.appendingPathComponent("identity.p12")
-        let prov = work.appendingPathComponent("profile.mobileprovision")
+        let profiles = try credentials.stageProfiles(for: override?.value ?? ipa.bundleID, in: work)
         let attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o600]
-        guard files.createFile(atPath: cert.path, contents: certificate.contents, attributes: attributes),
-              files.createFile(atPath: prov.path, contents: profile.contents, attributes: attributes) else {
+        guard files.createFile(atPath: cert.path, contents: certificate.contents, attributes: attributes) else {
             throw MobileFailure(message: "Could not prepare the signing credentials.")
         }
         // Re-signing an already-signed file (e.g. from the Library) keeps
@@ -204,13 +202,18 @@ enum MobileSigning {
         let trimmedBase = baseName.hasSuffix("-signed") ? String(baseName.dropLast("-signed".count)) : baseName
         let name = trimmedBase + "-signed.ipa"
         let temporary = work.appendingPathComponent(name)
-        let code = wet_sign_run(ipa.url.path, cert.path, prov.path, credentials.password, replacement, work.path, temporary.path)
+        var failedID = [CChar](repeating: 0, count: 256)
+        let code = wet_sign_run(ipa.url.path, cert.path, profiles.count, credentials.password,
+                                replacement, work.path, temporary.path, &failedID, failedID.count)
+        let component = failedID.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
         switch code {
         case 0: break
         case 1, 4: throw MobileFailure(message: "Could not read the IPA. Check that it is a complete iOS app archive.")
         case 2: throw MobileFailure(message: "Check the certificate, provisioning profile, and password.")
         case 3: throw MobileFailure(message: "The provisioning profile does not cover this Bundle ID.")
-        case 5: throw MobileFailure(message: "Could not sign the app. Its extensions may need a matching wildcard profile.")
+        case 5: throw MobileFailure(message: "Could not sign the app.")
+        case 7: throw ProfileError.missing(component)
+        case 8: throw ProfileError.groups(component)
         default: throw MobileFailure(message: "Could not create the signed IPA.")
         }
         let signed = try MobileIPA(url: temporary)

@@ -778,7 +778,7 @@ private struct SignerView: View {
     private var profileSelectionText: String {
         if ipa == nil { return "Select an IPA to choose a profile" }
         if readingBundleID { return "Reading Bundle ID…" }
-        if let profile = selectedProfile { return "Selected: \(profile.name)" }
+        if let profile = selectedProfile { return "Main app: \(profile.name)" }
         if credentials.profiles.isEmpty { return "Add a provisioning profile" }
         if (try? BundleID.signingResolution(entered: bundleIDText, original: originalBundleID, prefix: prefix)) == nil {
             return "Check the Bundle ID and prefix"
@@ -818,7 +818,7 @@ private struct SignerView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Provisioning profiles")
                         .font(.system(.title3, design: .serif, weight: .semibold))
-                    Text("Wet Sign selects a profile for the final Bundle ID.")
+                    Text("Add profiles for the app and its extensions. Each is matched by Bundle ID.")
                         .font(.footnote)
                         .foregroundStyle(SigningTheme.muted)
                 }
@@ -852,7 +852,7 @@ private struct SignerView: View {
                                         .lineLimit(1)
                                         .truncationMode(.middle)
                                     if profile == selectedProfile {
-                                        Text("Selected for this IPA")
+                                        Text("Selected for main app")
                                             .font(.footnote)
                                             .foregroundStyle(SigningTheme.success)
                                     }

@@ -377,7 +377,7 @@ private struct SignScreen: View {
         let selected = selectedProvisioningProfile(model: model, prefix: prefix)
         let detail: String = {
             guard model.ipa != nil else { return "Select an IPA to choose a profile" }
-            if let selected { return "Selected: \(selected.name)" }
+            if let selected { return "Main app: \(selected.name)" }
             if model.credentials.profiles.isEmpty { return "Add a provisioning profile" }
             if (try? BundleID.signingResolution(entered: model.bundleID, original: model.ipa?.bundleID, prefix: prefix)) == nil {
                 return "Check the Bundle ID and prefix"
@@ -1704,7 +1704,7 @@ private struct ProvisioningProfilesView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(profile.name).lineLimit(2).truncationMode(.middle)
                                 if profile == selectedProvisioningProfile(model: model, prefix: prefix) {
-                                    Text("Selected for this IPA")
+                                    Text("Selected for main app")
                                         .font(.footnote)
                                         .foregroundStyle(SigningTheme.success)
                                 }
@@ -1718,7 +1718,7 @@ private struct ProvisioningProfilesView: View {
                         .frame(minHeight: 44)
                     }
                 } footer: {
-                    Text("Wet Sign chooses a valid profile for the final Bundle ID. Save changes to keep them in Keychain.")
+                    Text("Add profiles for the app and its extensions. Wet Sign matches each by its final Bundle ID. Save changes to keep them in Keychain.")
                 }
             }
             .scrollContentBackground(.hidden)

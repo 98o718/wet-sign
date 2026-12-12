@@ -12,8 +12,9 @@ extern "C" {
 int32_t wet_sign_read_ipa_info(const char *ipa, char *plist, size_t capacity);
 // Copies the app's highest-resolution primary PNG icon; returns its byte count, or 0 when unavailable.
 int32_t wet_sign_read_ipa_icon(const char *ipa, char *icon, size_t capacity);
-int32_t wet_sign_run(const char *ipa, const char *certificate, const char *profile,
-                     const char *password, const char *bundle_id, const char *work, const char *output);
+int32_t wet_sign_run(const char *ipa, const char *certificate, size_t profile_count,
+                     const char *password, const char *bundle_id, const char *work, const char *output,
+                     char *failed_id, size_t capacity);
 
 #ifdef __cplusplus
 }

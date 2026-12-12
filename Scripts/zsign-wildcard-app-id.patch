@@ -1,12 +1,69 @@
 --- a/src/archo.cpp
 +++ b/src/archo.cpp
-@@ -339,8 +339,24 @@
- 
- 	string strEmptyEntitlements = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict/>\n</plist>\n";
- 	ZSign::SlotBuildRequirements(strBundleId, pSignAsset->m_strSubjectCN, strRequirementsSlot);
+@@ -103,0 +104 @@
++			if (m_uCodeLength > m_uLength || m_uLength - m_uCodeLength < sizeof(CS_SuperBlob)) return false;
+@@ -324,0 +326,25 @@
++}
++
++// Read the old XML entitlement slot before replacing the signature. Offsets
++// belong to the input IPA and must stay inside this architecture's superblob.
++static bool OriginalEntitlements(const uint8_t* base, uint32_t length, jvalue& original)
++{
++	if (!length) return true; // unsigned executable
++	if (length < sizeof(CS_SuperBlob)) return false;
++	auto word = [](const uint8_t* bytes) {
++		uint32_t value;
++		memcpy(&value, bytes, sizeof(value));
++		return LE(value);
++	};
++	const uint32_t count = word(base + 8);
++	if (count > (length - sizeof(CS_SuperBlob)) / sizeof(CS_BlobIndex)) return false;
++	for (uint32_t i = 0; i < count; ++i) {
++		const uint8_t* entry = base + sizeof(CS_SuperBlob) + i * sizeof(CS_BlobIndex);
++		if (word(entry) != CSSLOT_ENTITLEMENTS) continue;
++		uint32_t offset = word(entry + 4);
++		if (offset > length - 8 || word(base + offset) != CSMAGIC_EMBEDDED_ENTITLEMENTS) return false;
++		uint32_t size = word(base + offset + 4);
++		if (size < 8 || size > length - offset) return false;
++		return original.read_plist(string((const char*)base + offset + 8, size - 8));
++	}
++	return true;
+@@ -326,0 +353,21 @@
++static bool PreserveAppGroups(jvalue& original, string& entitlements)
++{
++	const char* key = "com.apple.security.application-groups";
++	if (!original.has(key)) return true;
++	jvalue profile;
++	if (!profile.read_plist(entitlements) || !original[key].is_array()) return false;
++	jvalue& groups = original[key];
++	jvalue& allowed = profile[key];
++	for (size_t i = 0; i < groups.size(); ++i) {
++		if (!groups[i].is_string() || !allowed.is_array()) return false;
++		bool found = false;
++		for (size_t j = 0; j < allowed.size(); ++j) {
++			if (allowed[j].is_string() && string(allowed[j].as_cstr()) == groups[i].as_cstr()) found = true;
++		}
++		if (!found) return false;
++	}
++	profile[key] = groups;
++	profile.style_write_plist(entitlements);
++	return true;
++}
++
+@@ -342,2 +389,28 @@
 -	ZSign::SlotBuildEntitlements(IsExecute() ? pSignAsset->m_strEntitleData : strEmptyEntitlements, strEntitlementsSlot);
 -	ZSign::SlotBuildDerEntitlements(IsExecute() ? pSignAsset->m_strEntitleData : "", strDerEntitlementsSlot);
 +	string entitlements = pSignAsset->m_strEntitleData;
++	if (IsExecute() && !pSignAsset->m_strProvData.empty()) {
++		jvalue original;
++		if (m_uSignLength > m_uLength - m_uCodeLength ||
++			!OriginalEntitlements(m_pSignBase, m_uSignLength, original) ||
++			!PreserveAppGroups(original, entitlements)) {
++			pSignAsset->appGroupFailure = strBundleId;
++			ZLog::ErrorV("WetSignAppGroups: %s\n", strBundleId.c_str());
++			return false;
++		}
++	}
 +	const string& appID = pSignAsset->m_strApplicationId;
 +	if (IsExecute() && !appID.empty() && appID.back() == '*') {
 +		size_t dot = appID.find('.');
@@ -24,6 +81,80 @@
 +	}
 +	ZSign::SlotBuildEntitlements(IsExecute() ? entitlements : strEmptyEntitlements, strEntitlementsSlot);
 +	ZSign::SlotBuildDerEntitlements(IsExecute() ? entitlements : "", strDerEntitlementsSlot);
- 
- 	string strRequirementsSlotSHA1;
- 	string strRequirementsSlotSHA256;
+--- a/src/bundle.cpp
++++ b/src/bundle.cpp
+@@ -88,0 +89,3 @@
++	// Sign bundle executables only in SignNode, with their own profile and
++	// original entitlements still intact. The file pass handles loose Mach-Os.
++	set<string> executables = {strFolder + "/" + jvInfo["bundle_executable"].as_cstr()};
+@@ -118,0 +122 @@
++			executables.insert(bundlePath + "/" + jvNode["bundle_executable"].as_cstr());
+@@ -119,0 +124,2 @@
++		} else if (ZFile::IsPathSuffix(bundlePath, ".appex") || ZFile::IsPathSuffix(bundlePath, ".app")) {
++			return false;
+@@ -124 +130 @@
+-		if (bFolder || string::npos != strPath.find(".dSYM") ||
++		if (bFolder || executables.count(strPath) || string::npos != strPath.find(".dSYM") ||
+@@ -410,13 +416,22 @@
+-	if (m_pSignAssets) {
+-		auto endsWith = [](const string& str, const string& suffix) {
+-			return str.size() >= suffix.size() && 0 == str.compare(str.size()-suffix.size(), suffix.size(), suffix);
+-		};
+-		for (auto it = m_pSignAssets->rbegin(); it != m_pSignAssets->rend(); ++it) {
+-			m_pSignAsset = &(*it);
+-			if (endsWith(m_pSignAsset->m_strApplicationId, strBundleId)) {
+-				if (!ZFile::WriteFileV(m_pSignAsset->m_strProvData, "%s/%s/embedded.mobileprovision", m_strAppFolder.c_str(), strFolder.c_str())) {
+-					ZLog::ErrorV(">>> Can't write embedded.mobileprovision!\n");
+-					return false;
+-				}
+-				bForceSign = true;
+-				break;
++	ZSignAsset* asset = m_pSignAsset;
++	if (strFolder != "/" && (ZFile::IsPathSuffix(strFolder, ".appex") || ZFile::IsPathSuffix(strFolder, ".app"))) {
++		// Swift supplies the main profile first and one candidate per pattern.
++		// Match the complete final ID, then the longest wildcard prefix.
++		size_t best = 0;
++		auto consider = [&](ZSignAsset& candidate) {
++			if (candidate.m_strTeamId != m_pSignAsset->m_strTeamId) return;
++			const string& id = candidate.m_strApplicationId;
++			size_t dot = id.find('.');
++			if (dot == string::npos) return;
++			string pattern = id.substr(dot + 1);
++			size_t score = 0;
++			if (pattern == strBundleId) {
++				score = strBundleId.size() + 2;
++			} else if (pattern == "*" || (pattern.size() > 2 && pattern.substr(pattern.size()-2) == ".*")) {
++				pattern.pop_back();
++				if (strBundleId.size() > pattern.size() && strBundleId.compare(0, pattern.size(), pattern) == 0)
++					score = pattern.size() + 1;
++			}
++			if (score > best) {
++				best = score;
++				asset = &candidate;
+@@ -423,0 +439,10 @@
++		};
++		if (m_pSignAssets) {
++			for (auto& candidate : *m_pSignAssets) consider(candidate);
++		} else {
++			consider(*m_pSignAsset);
++		}
++		if (!best) {
++			missingProfile = strBundleId;
++			ZLog::ErrorV("WetSignMissingProfile: %s\n", strBundleId.c_str());
++			return false;
+@@ -424,0 +450,2 @@
++		if (!ZFile::WriteFileV(asset->m_strProvData, "%s/embedded.mobileprovision", strBaseFolder.c_str())) return false;
++		bForceSign = true;
+@@ -472 +499 @@
+-	if (!macho.Sign(m_pSignAsset, bForceSign, strBundleId, strInfoSHA1, strInfoSHA256, strCodeResData)) {
++	if (!macho.Sign(asset, bForceSign, strBundleId, strInfoSHA1, strInfoSHA256, strCodeResData)) {
+--- a/src/bundle.h
++++ b/src/bundle.h
+@@ -12,0 +13 @@
++	string missingProfile;
+--- a/src/openssl.h
++++ b/src/openssl.h
+@@ -57 +57,2 @@
+-	string	m_strApplicationId;
++	string	m_strApplicationId; // profile App ID
++	string	appGroupFailure;
