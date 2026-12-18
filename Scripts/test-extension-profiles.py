@@ -68,7 +68,10 @@ def check(path, suffix, name, expected):
     assert der == blob(Path("copy").read_bytes(), 0xfade7172)
     signed = plistlib.loads(xml[8:])
     assert signed["application-identifier"] == "TESTTEAM.new.app" + suffix
-    assert signed[groups] == expected
+    if expected is None:
+        assert groups not in signed
+    else:
+        assert signed[groups] == expected
 
 
 # Optional argument: the embedded engine built with build-engine.sh macosx.
@@ -84,21 +87,22 @@ func file(_ path: String) throws -> CredentialFile {
 do {
     var credentials = SigningCredentials()
     credentials.certificate = try file("identity.p12")
-    for name in CommandLine.arguments.dropFirst(2) { try credentials.addProfile(file(name)) }
+    let removeGroups = CommandLine.arguments[2] == "--filter"
+    for name in CommandLine.arguments.dropFirst(removeGroups ? 3 : 2) { try credentials.addProfile(file(name)) }
     #if EMBEDDED
     let work = url(UUID().uuidString)
     try FileManager.default.createDirectory(at: work, withIntermediateDirectories: false)
     let profiles = try credentials.stageProfiles(for: "new.app", in: work)
     var failed = [CChar](repeating: 0, count: 256)
     let result = wet_sign_run(url("input.ipa").path, url("identity.p12").path, profiles.count, "",
-                              "new.app", work.path, url("output.ipa").path, &failed, failed.count)
+                              "new.app", work.path, url("output.ipa").path, removeGroups ? 1 : 0, &failed, failed.count)
     if result == 7 { throw ProfileError.missing(String(cString: failed)) }
     if result == 8 { throw ProfileError.groups(String(cString: failed)) }
     precondition(result == 0)
     #else
     try SigningRunner.sign(SigningRequest(engine: url(CommandLine.arguments[1]), ipa: url("input.ipa"),
         credentials: credentials, bundleID: BundleID("new.app"), originalBundleID: "old.app",
-        output: url("output.ipa")))
+        output: url("output.ipa"), removeUnsupportedAppGroups: removeGroups))
     #endif
 } catch {
     print(error.localizedDescription)
@@ -158,4 +162,10 @@ do {
         check(app, "", host, main)
         check(widget, ".widget", child, shared)
         check(share, ".share", sharing, ["group.private"])
+    run("./sign", engine, "--filter", "host-denied", "denied", "share")
+    with zipfile.ZipFile("output.ipa") as archive:
+        archive.extractall()
+    check(app, "", "host-denied", shared)
+    check(widget, ".widget", "denied", None)
+    check(share, ".share", "share", ["group.private"])
     print("Extension profiles and App Groups passed")

@@ -8,6 +8,7 @@ struct SigningRequest: Sendable {
     let bundleID: BundleID?
     let originalBundleID: String?
     let output: URL
+    var removeUnsupportedAppGroups = false
 }
 
 struct SigningFailure: LocalizedError {
@@ -83,6 +84,7 @@ enum SigningRunner {
         process.executableURL = request.engine
         var arguments = ["--password-stdin", "-k", certificateURL.path,
                          "-t", scratch.path, "-o", archive.path, "-z", "6"]
+        if request.removeUnsupportedAppGroups { arguments.append("--remove-unsupported-app-groups") }
         for profile in profiles { arguments += ["-m", profile.path] }
         if let bundleID = request.bundleID {
             arguments += ["-b", bundleID.value]

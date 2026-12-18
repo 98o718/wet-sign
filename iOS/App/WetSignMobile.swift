@@ -1401,6 +1401,7 @@ private enum CredentialSelection: Identifiable {
 }
 
 private struct SigningSettings: View {
+    @AppStorage(SigningPreferences.removeUnsupportedAppGroups) private var removeUnsupportedAppGroups = false
     @ObservedObject var model: WetSignModel
     @Environment(\.dismiss) private var dismiss
     @AppStorage(BundleID.prefixPreferenceKey) private var prefix = ""
@@ -1430,6 +1431,11 @@ private struct SigningSettings: View {
                 }
                 credentialsSection
                 prefixSection
+                Section {
+                    Toggle("Remove unsupported App Groups", isOn: $removeUnsupportedAppGroups)
+                } footer: {
+                    Text("Only groups allowed by each profile are kept. Extensions may lose access to shared data.")
+                }
                 linkServerSection
                 profileSection
             }

@@ -14,7 +14,7 @@ int32_t wet_sign_read_ipa_info(const char *ipa, char *plist, size_t capacity);
 int32_t wet_sign_read_ipa_icon(const char *ipa, char *icon, size_t capacity);
 int32_t wet_sign_run(const char *ipa, const char *certificate, size_t profile_count,
                      const char *password, const char *bundle_id, const char *work, const char *output,
-                     char *failed_id, size_t capacity);
+                     int32_t remove_unsupported_app_groups, char *failed_id, size_t capacity);
 
 #ifdef __cplusplus
 }

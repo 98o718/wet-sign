@@ -180,7 +180,8 @@ enum MobileSigning {
         throw coordinationError ?? CocoaError(.fileReadUnknown) as NSError
     }
 
-    static func sign(_ ipa: MobileIPA, credentials: SigningCredentials, bundleID: String, prefix: String = "") throws -> MobileIPA {
+    static func sign(_ ipa: MobileIPA, credentials: SigningCredentials, bundleID: String, prefix: String = "",
+                     removeUnsupportedAppGroups: Bool = false) throws -> MobileIPA {
         guard let certificate = credentials.certificate else {
             throw MobileFailure(message: "Choose a certificate and provisioning profile first.")
         }
@@ -204,7 +205,8 @@ enum MobileSigning {
         let temporary = work.appendingPathComponent(name)
         var failedID = [CChar](repeating: 0, count: 256)
         let code = wet_sign_run(ipa.url.path, cert.path, profiles.count, credentials.password,
-                                replacement, work.path, temporary.path, &failedID, failedID.count)
+                                replacement, work.path, temporary.path, removeUnsupportedAppGroups ? 1 : 0,
+                                &failedID, failedID.count)
         let component = failedID.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
         switch code {
         case 0: break

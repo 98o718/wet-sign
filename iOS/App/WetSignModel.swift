@@ -166,11 +166,13 @@ final class WetSignModel: ObservableObject {
         cancelPublish()
         let snapshot = credentials
         let identifier = bundleID
+        let removeGroups = UserDefaults.standard.bool(forKey: SigningPreferences.removeUnsupportedAppGroups)
         let prefix = UserDefaults.standard.string(forKey: BundleID.prefixPreferenceKey) ?? ""
         defer { busy = nil }
         do {
             result = try await Task.detached(priority: .userInitiated) {
-                try MobileSigning.sign(ipa, credentials: snapshot, bundleID: identifier, prefix: prefix)
+                try MobileSigning.sign(ipa, credentials: snapshot, bundleID: identifier, prefix: prefix,
+                                       removeUnsupportedAppGroups: removeGroups)
             }.value
             await remember(snapshot)
         } catch { self.error = error.localizedDescription }

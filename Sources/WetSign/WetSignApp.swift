@@ -209,6 +209,8 @@ private struct AirDropRings: Shape {
 private struct SigningSettings: View {
     let close: () -> Void
     @AppStorage(BundleID.prefixPreferenceKey) private var prefix = ""
+    @AppStorage(SigningPreferences.removeUnsupportedAppGroups) private var removeUnsupportedAppGroups = false
+    @State private var removeGroupsDraft = false
     @State private var draft = ""
     @State private var serverDraft = ""
     @State private var tokenDraft = ""
@@ -234,6 +236,8 @@ private struct SigningSettings: View {
                 .font(.system(size: 25, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             prefixField
+            Toggle("Remove unsupported App Groups", isOn: $removeGroupsDraft)
+                .help("Only groups allowed by each profile are kept. Extensions may lose access to shared data.")
             defaultAppField
             linkServerField
             profileField
@@ -262,6 +266,7 @@ private struct SigningSettings: View {
         .tint(SigningTheme.ink)
         .onAppear {
             draft = prefix
+            removeGroupsDraft = removeUnsupportedAppGroups
             serverDraft = LinkServerSettings.serverURL?.absoluteString ?? ""
             tokenDraft = LinkServerSettings.uploadToken ?? ""
             readDraft = LinkServerSettings.readToken ?? ""
@@ -499,6 +504,7 @@ private struct SigningSettings: View {
 
     private func save() {
         guard validPrefix, validServer else { return }
+        removeUnsupportedAppGroups = removeGroupsDraft
         prefix = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         LinkServerSettings.serverURL = LinkServerSettings.normalized(serverDraft)
         LinkServerSettings.setUploadToken(tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -1517,7 +1523,8 @@ private struct SignerView: View {
         panel.nameFieldStringValue = ipa.deletingPathExtension().lastPathComponent + "-signed.ipa"
         guard panel.runModal() == .OK, let output = panel.url else { return }
 
-        let request = SigningRequest(engine: engine, ipa: ipa, credentials: credentials, bundleID: bundleID, originalBundleID: originalBundleID, output: output)
+        let request = SigningRequest(engine: engine, ipa: ipa, credentials: credentials, bundleID: bundleID, originalBundleID: originalBundleID,
+                                     output: output, removeUnsupportedAppGroups: UserDefaults.standard.bool(forKey: SigningPreferences.removeUnsupportedAppGroups))
         failure = nil
         signedFile = nil
         linkShare.stop()

@@ -195,7 +195,7 @@ int32_t wet_sign_read_ipa_icon(const char *ipa, char *icon, size_t capacity) {
 
 int32_t wet_sign_run(const char *ipa, const char *certificate, size_t profile_count,
                      const char *password, const char *bundle_id, const char *work, const char *output,
-                     char *failed_id, size_t capacity) {
+                     int32_t remove_unsupported_app_groups, char *failed_id, size_t capacity) {
     @autoreleasepool {
         std::lock_guard<std::mutex> lock(signingLock);
         std::string folder, info;
@@ -208,6 +208,7 @@ int32_t wet_sign_run(const char *ipa, const char *certificate, size_t profile_co
         for (size_t i = 0; i < profile_count; ++i) {
             const auto path = std::string(work) + "/profile-" + std::to_string(i) + ".mobileprovision";
             assets.emplace_back();
+            assets.back().removeUnsupportedAppGroups = remove_unsupported_app_groups != 0;
             if (!assets.back().Init("", certificate, path, "", password, false, true, false)) return 2;
         }
         if (assets.empty() || !covers(assets.front().m_strApplicationId, bundle_id[0] ? bundle_id : original)) return 3;

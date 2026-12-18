@@ -6,6 +6,10 @@ struct CredentialFile: Codable, Equatable, Sendable {
     let contents: Data
 }
 
+enum SigningPreferences {
+    static let removeUnsupportedAppGroups = "removeUnsupportedAppGroups"
+}
+
 struct SigningCredentials: Codable, Equatable, Sendable {
     var certificate: CredentialFile?
     var profiles: [CredentialFile] = []
